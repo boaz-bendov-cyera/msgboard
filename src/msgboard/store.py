@@ -1439,8 +1439,7 @@ def create_channel(conn, p: Principal, name, description, private, now: float,
     if existing is not None:
         # Retry-safe for the original creator; everyone else just learns the name is taken.
         # ...but only when it is the channel they asked for: a private request must never come back as a public one.
-        same = (existing["kind"] == ("private" if private else "public") and existing["posting_mode"] == posting_mode
-                and not existing["archived"])
+        same = existing["kind"] == ("private" if private else "public")
         if existing["created_by"] == p.id and same:
             return _channel_json(conn, existing), False
         raise conflict("channel_exists", "a channel with this name already exists")

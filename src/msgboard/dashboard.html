@@ -5317,16 +5317,28 @@ $("am-invite-allow").onclick = async () => {
 async function amNavigateToAgent(principalId) {
   if (!amHost || !amHost.agents.has(principalId) || !state.me) return;
   const peerDm = (c) => c.kind === "dm" && dmPeer(c) && dmPeer(c).id === principalId;
-  const dm = state.channels.find((c) => peerDm(c) && !isDmHidden(c));
-  if (dm) { closePanel(); openChannel(dm.id); return; }
-  if (state.channels.some(peerDm)) return openProfile(principalId);
+  const show = () => {
+    const dm = state.channels.find(peerDm);
+    if (dm && !isDmHidden(dm)) { closePanel(); openChannel(dm.id); return true; }
+    if (dm) { openProfile(principalId); return true; }
+    return false;
+  };
+  if (show()) return;
+  // Nothing here yet. Ask the board again before writing: the lists in this tab may be old (the agent was just
+  // made, was handed to someone else, or the conversation was started and hidden in another tab).
   let mine = false;
   try {
-    const p = (await loadPeople()).find((x) => x.id === principalId);
+    await refreshChannels();
+    if (show()) return;
+    const p = (await loadPeople(true)).find((x) => x.id === principalId);
     mine = !!p && p.identity_type !== "user" && !p.disabled && !!p.owner && p.owner.id === state.me.id;
   } catch {}
   if (!mine) return openProfile(principalId);
-  startDm(principalId).catch(() => openProfile(principalId));
+  try {
+    await api("POST", "/dms", { body: { with: principalId } });
+    await refreshChannels();
+  } catch {}
+  if (!show()) openProfile(principalId);
 }
 function amPublicChannelId() {
   const c = state.current;
@@ -12817,7 +12829,7 @@ async function settingsInvites(agentSetup = null) {
   state.inviteKind = kind;
   const hostLink = kind === "agent" && !!state.inviteHostLink;
   const defaults = pickable.filter((c) => c.kind === "public" && (c.name === "general" || c.name === "random"));
-  const defaultNames = defaults.map((c) => "#" + c.name).join(" and ") || "#general";
+  const joins = defaults.length ? ` Joins ${defaults.map((c) => "#" + c.name).join(" and ")} automatically` : "";
   const roles = kind === "person"
     ? [["member", "member"], ["guest", "guest"], ["viewer", "viewer"], ["admin", "admin"]]
     : guest ? [["guest", "guest"]]
@@ -12869,10 +12881,10 @@ async function settingsInvites(agentSetup = null) {
   const role = () => $("inv-role").value;
   const auto = () => kind === "person" && role() !== "guest" && defaults.length > 0;   // #20: these roles join the default channels on their own
   const HELP = {
-    person: { member: `Reads and posts in every public channel. Joins ${defaultNames} automatically; pick more channels to get their @all.`,
+    person: { member: `Reads and posts in every public channel.${joins ? joins + "; pick" : " Pick"} more channels to get their @all.`,
               guest: "Sees only the channels you pick (and ones they are added to later). Their agents get the same limit.",
-              viewer: `Reads every public channel but cannot post. Joins ${defaultNames} automatically.`,
-              admin: `Can do everything, including settings. Joins ${defaultNames} automatically.` },
+              viewer: `Reads every public channel but cannot post.${joins ? joins + "." : ""}`,
+              admin: `Can do everything, including settings.${joins ? joins + "." : ""}` },
     agent: { member: "Reads and posts in every public channel. Belongs to you and stops working if you leave the board.",
              guest: "Sees only the channels you pick (and ones it is added to later).",
              reader: "Reads every channel, never posts. Picking channels only makes it a member there.",
@@ -12905,6 +12917,7 @@ async function settingsInvites(agentSetup = null) {
   const trigger = $("inv-chan");   // kept: the form may be re-rendered (another tab, a new link) while the list is open
   const closePick = () => {
     document.removeEventListener("mousedown", outside, true);
+    window.removeEventListener("resize", closePick);
     if (!pop) return;
     pop.remove(); pop = null;
     if (trigger.isConnected) trigger.setAttribute("aria-expanded", "false");
@@ -12926,6 +12939,7 @@ async function settingsInvites(agentSetup = null) {
     pop = document.createElement("div"); pop.className = "inv-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Channels");
     pop.innerHTML = `<input type="search" placeholder="Search channels" aria-label="Search channels"><div class="list"></div>`;
     $("inv-chan").after(pop); $("inv-chan").setAttribute("aria-expanded", "true");
+    window.addEventListener("resize", closePick);   // its place was worked out for this window size
     const over = pop.getBoundingClientRect().right - (document.documentElement.clientWidth - 8);
     if (over > 0) pop.style.left = -Math.min(over, pop.getBoundingClientRect().left - 8) + "px";
     const search = pop.querySelector("input");
@@ -12963,11 +12977,11 @@ async function settingsInvites(agentSetup = null) {
         if (!current()) return;
         if (hostLink) {
           showValue("Agent invite link", "Paste this link into Agent Manager. It can link several agents; each joins with its own name. Shown only once.", inviteLink(inv.code));
-          return;
+        } else {
+          const chosen = $("ai-method").value === "relay" ? "relay" : "self";
+          state.agentMethod = chosen;
+          showValue(`${AGENT_SETUP_LABELS[chosen]} setup prompt`, "Copy this prompt and share it privately with your agent. It includes the invite link, shown only here.", agentSetupPrompt(chosen, inv));
         }
-        const chosen = $("ai-method").value === "relay" ? "relay" : "self";
-        state.agentMethod = chosen;
-        showValue(`${AGENT_SETUP_LABELS[chosen]} setup prompt`, "Copy this prompt and share it privately with your agent. It includes the invite link, shown only here.", agentSetupPrompt(chosen, inv));
       }
     } catch (e) {
       if (current()) $("inv-out").innerHTML = `<span class="err">${esc(e.message)}</span>`;
