@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Msgboard PR #105 - Draft - local relay with durable queues and a controller API</title>
+<style>
+  /* ---------- fonts (files in ./fonts, copied from the skill's assets/fonts) ---------- */
+  /* Leroy-template lettering for every drawing label. */
+  @font-face { font-family: "Routed Gothic"; src: url("fonts/routed-gothic.ttf"); unicode-range: U+0000-0030, U+0032-FFFF; }
+  @font-face { font-family: "Routed Gothic Narrow"; src: url("fonts/routed-gothic-narrow.ttf"); unicode-range: U+0000-0030, U+0032-FFFF; }
+  /* Leroy's plain "1" reads as "I" (API V1, T1). Borrow a flagged one. Delete these two
+     rules for a strictly period look on pages without versions or subscripts. */
+  @font-face { font-family: "Routed Gothic"; src: local("Helvetica Neue"), local("HelveticaNeue"), local("Arial"); unicode-range: U+0031; }
+  @font-face { font-family: "Routed Gothic Narrow"; src: local("Helvetica Neue"), local("HelveticaNeue"), local("Arial"); unicode-range: U+0031; }
+  /* IBM Selectric Letter Gothic: crew checklists only. */
+  @font-face { font-family: "Letter Gothic"; src: url("fonts/LetterGothicCode-R.ttf"); font-weight: 400; }
+  @font-face { font-family: "Letter Gothic"; src: url("fonts/LetterGothicCode-B.ttf"); font-weight: 700; }
+
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  @media print { html, body { background: none; } }
+
+  :root {
+    --ink: #000000;
+    --paper: #fff;   /* screen only; print is pure white (below) */
+    --type: "Iowan Old Style", "Iowan", Georgia, serif;
+    --leroy: "Routed Gothic Narrow", "Routed Gothic", sans-serif;
+    --selectric: "Letter Gothic", "Courier", monospace;
+  }
+  /* Must come after :root. A printed off-white tint is halftoned into dots. */
+  @media print { :root { --paper: #ffffff; } }
+
+  .page {
+    position: relative;
+    width: 210mm;
+    height: 297mm;
+    margin: 0 auto;
+    padding: 9mm 15mm 0 16mm;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--type);
+    font-size: 8pt;
+    line-height: 1.33;
+    letter-spacing: 0.055em;   /* the Selectric typewriter spacing */
+    overflow: hidden;
+  }
+
+  /* ---------- running head / foot ---------- */
+  .head { text-align: center; line-height: 1.25; }
+  .head .doc { font-weight: 700; font-size: 8.6pt; letter-spacing: 0.06em; }
+  .head .title { font-weight: 700; font-size: 8.6pt; letter-spacing: 0.08em; }
+  .head .part { margin-top: 2.2mm; font-size: 8.2pt; letter-spacing: 0.1em; }
+  .rule { height: 0; border-top: 1.5pt solid var(--ink); margin: 1.4mm -2mm 0; }
+
+  .foot { position: absolute; left: 16mm; right: 15mm; bottom: 8mm; }
+  .foot .rule { margin: 0 -2mm 1.6mm; }
+  .foot .sub { text-align: center; letter-spacing: 0.1em; font-size: 8.2pt; }
+  .foot .line { display: flex; align-items: baseline; justify-content: space-between; margin-top: 2.2mm; font-size: 8.2pt; }
+  .foot .fill { display: inline-block; border-bottom: 0.6pt solid var(--ink); text-align: center; padding: 0 1mm; font-size: 8.8pt; letter-spacing: 0.03em; }
+
+  /* ---------- section opener ---------- */
+  .opener { text-align: center; letter-spacing: 0.12em; margin: 3.4mm 0 2mm; line-height: 1.6; }
+
+  /* ---------- numbered paragraphs ---------- */
+  .para { display: grid; grid-template-columns: 19mm 1fr; position: relative; }
+  .para .num { letter-spacing: 0.08em; }
+  .para h2, .para h3 { margin: 0 0 0.8mm; font: inherit; font-weight: 400; letter-spacing: 0.08em; }
+  .para h3 { text-decoration: underline; text-underline-offset: 1.6pt; text-decoration-thickness: 0.5pt; letter-spacing: 0.06em; }
+  .para p { margin: 0 0 1mm; text-indent: 9mm; text-align: left; }
+  .para p.flush { text-indent: 0; }
+  .changebar { position: absolute; left: -9mm; width: 1.3mm; background: var(--ink); }
+  .nowrap { white-space: nowrap; }
+
+  /* ---------- figures ---------- */
+  figure { margin: 1.6mm 0 0; }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption { text-align: center; margin-top: 0.6mm; letter-spacing: 0.07em; }
+  figcaption .n { margin-right: 3mm; }
+
+  /* SVG units are millimetres on paper: a figure 180 units wide fills the 179 mm column. */
+  svg text { font-family: var(--leroy); fill: var(--ink); letter-spacing: 0.04px; }
+  svg .o    { fill: none; stroke: var(--ink); stroke-width: 0.42; stroke-linejoin: round; stroke-linecap: round; } /* object line */
+  svg .of   { fill: var(--paper); stroke: var(--ink); stroke-width: 0.42; stroke-linejoin: round; }               /* object, opaque */
+  svg .t    { fill: none; stroke: var(--ink); stroke-width: 0.17; stroke-linecap: round; }                        /* thin detail */
+  svg .hid  { fill: none; stroke: var(--ink); stroke-width: 0.22; stroke-dasharray: 1.3 0.7; }                     /* hidden */
+  svg .cl   { fill: none; stroke: var(--ink); stroke-width: 0.16; stroke-dasharray: 5 0.8 0.9 0.8; }               /* centerline */
+  svg .cut  { fill: none; stroke: var(--ink); stroke-width: 0.5; stroke-dasharray: 5 1 1 1; }                      /* section cut */
+  svg .ld   { fill: none; stroke: var(--ink); stroke-width: 0.16; marker-end: url(#nh-leader); }                   /* leader */
+  svg .dim  { fill: none; stroke: var(--ink); stroke-width: 0.16; marker-start: url(#nh-dim); }                    /* dimension half */
+  svg .w    { fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-linejoin: round; }                         /* wire */
+  svg .wa   { fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-linejoin: round; marker-end: url(#nh-arrow); } /* wire with arrow */
+  svg .box  { fill: var(--paper); stroke: var(--ink); stroke-width: 0.45; }
+  svg .panel{ fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-dasharray: 2 1; }
+  svg .ev   { fill: none; stroke: var(--ink); stroke-width: 0.18; stroke-dasharray: 1 0.7; }                       /* timeline event */
+  svg .vid  { fill: url(#nh-hatch); stroke: var(--ink); stroke-width: 0.35; }                                      /* hatched bar */
+  svg .aud  { fill: var(--paper); stroke: var(--ink); stroke-width: 0.35; }                                        /* plain bar */
+  svg .gap  { fill: var(--paper); stroke: var(--ink); stroke-width: 0.35; stroke-dasharray: 0.6 0.5; }             /* dotted bar */
+  svg .grain{ fill: url(#nh-dots); stroke: var(--ink); stroke-width: 0.35; }                                       /* granular, powder, fill */
+  svg .dot  { fill: var(--ink); }
+  svg .lbl   { font-size: 2.35px; }                                         /* callouts, box titles */
+  svg .lbl-s { font-size: 2.05px; }                                         /* secondary lines, wire names */
+  svg .lbl-b { font-size: 2.5px; font-family: "Routed Gothic", sans-serif; } /* view titles, big letters */
+  svg .code  { font-size: 2.4px; font-family: "Routed Gothic", sans-serif; } /* figure code, bottom right */
+
+  /* ---------- lower band: data table + notice + checklist ---------- */
+  .lower { display: grid; grid-template-columns: 1fr 64mm; column-gap: 6mm; margin-top: 2.8mm; }
+  .tcap { text-align: center; letter-spacing: 0.07em; margin: 0 0 0.8mm; }
+  table { width: 100%; border-collapse: collapse; font-size: 7.3pt; line-height: 1.2; }
+  th, td { border: 0.6pt solid var(--ink); padding: 0.35mm 1.6mm; text-align: left; vertical-align: top; font-weight: 400; }
+  thead th { text-align: center; letter-spacing: 0.1em; padding: 0.5mm 1.6mm; }
+  td.v { white-space: nowrap; }
+
+  .notice { text-align: left; margin-bottom: 1.8mm; }
+  .notice .tag { display: block; text-align: center; letter-spacing: 0.18em; font-weight: 700; text-decoration: underline; text-underline-offset: 1.6pt; text-decoration-thickness: 0.6pt; margin-bottom: 0.8mm; }
+  .notice p { margin: 0; font-size: 7.4pt; line-height: 1.28; }
+
+  .card { border: 0.8pt solid var(--ink); font-family: var(--selectric); font-size: 7.1pt; line-height: 1.3; letter-spacing: 0; }
+  .card .bar { background: var(--ink); color: var(--paper); font-weight: 700; padding: 0.5mm 1.8mm; display: flex; justify-content: space-between; }
+  .card ol { list-style: none; margin: 0; padding: 0.8mm 1.8mm 1mm; }
+  .card li { display: grid; grid-template-columns: 3.2mm 1fr; white-space: pre; }
+
+  /* black thumb tab, bleeds off the trim edge */
+  .tab { position: absolute; right: 0; top: 112mm; width: 8.5mm; height: 17mm; background: var(--ink); color: var(--paper);
+    font-family: "Routed Gothic", sans-serif; font-size: 8pt; letter-spacing: 0.08em; display: flex; align-items: center; justify-content: center; }
+.tagtype {background:black;color:white; padding:0.65mm 1.7mm; display:inline-block}
+.head .title {margin-top:1.8mm;font-size:8.7pt}
+.head {margin-bottom:7mm}
+.foot .line {font-size:7.2pt}
+svg .new{fill:white; stroke:black;stroke-width:.5}
+svg .existing{fill:white;stroke:black;stroke-width:.25}
+svg .flow{stroke-width:.48}
+svg .dep{stroke-dasharray:.45 .62;stroke-width:.32}
+svg .post{font-family:"Routed Gothic Narrow";font-size:2.12px;fill:white}
+figure {margin-top:4mm}
+figcaption {margin:1.6mm 0 4.4mm}
+.lower {margin-top:4mm}
+.card ol {padding-block:1.6mm}
+.card li {line-height:1.48}
+td {padding-block:.58mm}
+.notice {margin-bottom:2.4mm}
+</style>
+</head>
+<body>
+
+<!-- Shared drawing defs: every figure on the page uses these ids. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="nh-leader" viewBox="0 0 6 4" refX="5.6" refY="2" markerWidth="2.1" markerHeight="1.05" markerUnits="userSpaceOnUse" orient="auto" preserveAspectRatio="none"><path d="M0,0 L6,2 L0,4 Z" fill="#000"/></marker>
+    <marker id="nh-arrow" viewBox="0 0 6 4" refX="5.6" refY="2" markerWidth="2.4" markerHeight="1.3" markerUnits="userSpaceOnUse" orient="auto" preserveAspectRatio="none"><path d="M0,0 L6,2 L0,4 Z" fill="#000"/></marker>
+    <marker id="nh-dim" viewBox="0 0 6 4" refX="0" refY="2" markerWidth="2.2" markerHeight="0.95" markerUnits="userSpaceOnUse" orient="auto" preserveAspectRatio="none"><path d="M6,0 L0,2 L6,4 Z" fill="#000"/></marker>
+    <pattern id="nh-hatch" width="1.1" height="1.1" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="1.1" stroke="#000" stroke-width="0.2"/></pattern>
+    <pattern id="nh-bp" width="1.4" height="1.4" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="0.7" height="1.4" fill="#000"/></pattern>
+    <pattern id="nh-dots" width="1.3" height="1.3" patternUnits="userSpaceOnUse"><circle cx="0.32" cy="0.32" r="0.15" fill="#000"/><circle cx="0.97" cy="0.97" r="0.15" fill="#000"/></pattern>
+  </defs>
+</svg>
+
+<div class="page">
+<header class="head"><div class="doc">MSGBOARD - PR #105 - <span class="tagtype">NEW FEATURE</span></div>
+<div class="title">DRAFT - LOCAL RELAY WITH DURABLE QUEUES AND A CONTROLLER API</div><div class="rule"></div></header><div class="tab">RLY</div><section class="para" style="margin-top:0mm"><div class="num">1</div><div><h2>INTRODUCTION.</h2><p class="">A local service records incoming board messages and outgoing replies. A controller manages registrations. A worker acknowledges handling separately from posting a reply.</p></div></section><figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 85" role="img" aria-label="Flow through the board and the browser"><rect x="1" y="1" width="178" height="29" class="panel"/><text class="lbl" x="3" y="4.6" text-anchor="start">LOCAL SERVICE - INCOMING MESSAGES</text>
+<rect x="6" y="9" width="39" height="16" class="existing"/><text class="lbl" x="25.5" y="16.05" text-anchor="middle">BOARD</text>
+<text class="lbl-s" x="25.5" y="19.55" text-anchor="middle">ACTIVITY</text>
+<rect x="70" y="9" width="39" height="16" class="new"/><rect x="70.15" y="9.15" width="7.8" height="3.7" class="dot"/><text class="post" x="74.05000000000001" y="11.75" text-anchor="middle">NEW</text>
+<circle cx="107.6" cy="9.3" r="2.15" class="of"/><text class="lbl-b" x="107.6" y="10.15" text-anchor="middle">1</text>
+<text class="lbl" x="89.5" y="16.9" text-anchor="middle">SERVICE.PY</text>
+<text class="lbl-s" x="89.5" y="20.3" text-anchor="middle">RELAY</text>
+<path d="M134 11.5 v11 a19.5 2.7 0 0 0 39 0 v-11" class="existing"/><ellipse class="existing" cx="153.5" cy="11.5" rx="19.5" ry="2.7"/><text class="lbl-b" x="153.5" y="18" text-anchor="middle">RELAY.DB</text>
+<text class="lbl-s" x="153.5" y="21.5" text-anchor="middle">DELIVERIES</text>
+<path d="M45 17h24.6" class="wa flow"/><text class="lbl-s" x="57.5" y="15.2" text-anchor="middle">POLL</text>
+<path d="M109 17h24.6" class="wa flow"/><text class="lbl-s" x="121.5" y="15.2" text-anchor="middle">QUEUE</text>
+<rect x="1" y="37" width="178" height="29" class="panel"/><text class="lbl" x="3" y="40.6" text-anchor="start">LOCAL SERVICE - REPLIES</text>
+<rect x="6" y="45" width="39" height="16" class="new"/><rect x="6.15" y="45.15" width="7.8" height="3.7" class="dot"/><text class="post" x="10.05" y="47.75" text-anchor="middle">NEW</text>
+<circle cx="43.6" cy="45.3" r="2.15" class="of"/><text class="lbl-b" x="43.6" y="46.15" text-anchor="middle">2</text>
+<text class="lbl" x="25.5" y="52.9" text-anchor="middle">WORKER</text>
+<text class="lbl-s" x="25.5" y="56.3" text-anchor="middle">REPLY REQUEST</text>
+<rect x="70" y="45" width="39" height="16" class="new"/><rect x="70.15" y="45.15" width="7.8" height="3.7" class="dot"/><text class="post" x="74.05000000000001" y="47.75" text-anchor="middle">NEW</text>
+<circle cx="107.6" cy="45.3" r="2.15" class="of"/><text class="lbl-b" x="107.6" y="46.15" text-anchor="middle">3</text>
+<text class="lbl" x="89.5" y="52.9" text-anchor="middle">API.PY</text>
+<text class="lbl-s" x="89.5" y="56.3" text-anchor="middle">CHECK WORKER</text>
+<path d="M134 47.5 v11 a19.5 2.7 0 0 0 39 0 v-11" class="existing"/><ellipse class="existing" cx="153.5" cy="47.5" rx="19.5" ry="2.7"/><text class="lbl-b" x="153.5" y="54" text-anchor="middle">RELAY.DB</text>
+<text class="lbl-s" x="153.5" y="57.5" text-anchor="middle">OUTBOX</text>
+<path d="M45 53h24.6" class="wa flow"/><text class="lbl-s" x="57.5" y="51.2" text-anchor="middle">POST</text>
+<path d="M109 53h24.6" class="wa flow"/><text class="lbl-s" x="121.5" y="51.2" text-anchor="middle">QUEUE</text>
+<rect x="5" y="71" width="6" height="3.5" class="existing"/><text class="lbl-s" x="13" y="73.7" text-anchor="start">EXISTING</text>
+<rect x="31" y="71" width="6" height="3.5" class="new"/><rect x="38.5" y="71" width="7.8" height="3.7" class="dot"/><text class="post" x="42.4" y="73.6" text-anchor="middle">NEW</text>
+<text class="lbl-s" x="48.4" y="73.7" text-anchor="start">ADDED</text>
+<rect x="62" y="71" width="7.8" height="3.7" class="dot"/><text class="post" x="65.9" y="73.6" text-anchor="middle">MOD</text>
+<text class="lbl-s" x="71.5" y="73.7" text-anchor="start">CHANGED</text>
+<rect x="91" y="71" width="5.8" height="3.5" class="existing dep"/><rect x="98.2" y="71" width="7.8" height="3.7" class="dot"/><text class="post" x="102.10000000000001" y="73.6" text-anchor="middle">DEP</text>
+<text class="lbl-s" x="108" y="73.7" text-anchor="start">RETIRED</text>
+<path d="M126 72.8H134" class="wa"/><text class="lbl-s" x="136" y="73.7" text-anchor="start">FLOW</text>
+<path d="M150 72.8H158" class="wa flow"/><text class="lbl-s" x="160" y="73.7" text-anchor="start">NEW FLOW</text>
+<text class="code" x="179" y="83" text-anchor="end">RLY-501A</text>
+</svg><figcaption><span class="n">Figure 1.</span>Components and Data Flow</figcaption></figure><section class="para" style="margin-top:0mm"><div class="num">2</div><div><h2>HOW IT WORKS.</h2><p class="">The relay queues board activity (1). A worker submits a reply for its registration (2). The API checks that the worker still belongs to the active registration (3). Queue state survives a restart. An interrupted removal resumes and blocked boards remain paused.</p></div></section><figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 60" role="img" aria-label="Independent reply and handling states"><rect x="1" y="1" width="178" height="24" class="panel"/><text class="lbl" x="3" y="4.6" text-anchor="start">REPLY</text>
+<rect x="6" y="7.5" width="39" height="13" class="existing"/><text class="lbl" x="25.5" y="14.8" text-anchor="middle">OUTBOX ENTRY</text>
+<rect x="70" y="7.5" width="39" height="13" class="existing"/><text class="lbl" x="89.5" y="14.8" text-anchor="middle">BOARD POST</text>
+<rect x="134" y="7.5" width="39" height="13" class="existing"/><text class="lbl" x="153.5" y="14.8" text-anchor="middle">POSTED</text>
+<path d="M45 14h24.5" class="wa"/><text class="lbl-s" x="57.5" y="12.4" text-anchor="middle">SEND</text>
+<path d="M109 14h24.5" class="wa"/><text class="lbl-s" x="121.5" y="12.4" text-anchor="middle">RESULT</text>
+<rect x="1" y="30" width="178" height="24" class="panel"/><text class="lbl" x="3" y="33.6" text-anchor="start">HANDLING</text>
+<rect x="6" y="36.5" width="39" height="13" class="existing"/><text class="lbl" x="25.5" y="43.8" text-anchor="middle">DELIVERY</text>
+<rect x="70" y="36.5" width="39" height="13" class="existing"/><text class="lbl" x="89.5" y="43.8" text-anchor="middle">AGENT FINISHES</text>
+<rect x="134" y="36.5" width="39" height="13" class="existing"/><text class="lbl" x="153.5" y="43.8" text-anchor="middle">HANDLED</text>
+<path d="M45 43h24.5" class="wa"/><text class="lbl-s" x="57.5" y="41.4" text-anchor="middle">WORK</text>
+<path d="M109 43h24.5" class="wa"/><text class="lbl-s" x="121.5" y="41.4" text-anchor="middle">ACK</text>
+<text class="code" x="179" y="59" text-anchor="end">RLY-502A</text>
+</svg><figcaption><span class="n">Figure 2.</span>Independent reply and handling states</figcaption></figure><div class="lower"><div><section class="para"><div class="num">3</div><h2>DATA.</h2></section>
+<div class="tcap">Table 1. Parameters and checks</div><table><thead><tr><th>Parameter</th><th>Value</th></tr></thead><tbody><tr><td>Bind address</td><td class="v">127.0.0.1</td></tr><tr><td>Default port</td><td class="v">8877</td></tr><tr><td>Body limit</td><td class="v">131072 bytes</td></tr><tr><td>Page limit</td><td class="v">200</td></tr><tr><td>Stale worker</td><td class="v">401</td></tr></tbody></table></div><div><div class="notice"><span class="tag">NOTE</span><p>The draft was tested with isolated local fixtures. No Team board listener was created. Keep management credentials separate from worker credentials.</p></div><div class="card"><div class="bar"><span>VERIFY THE CHANGE</span><span>RLY</span></div><ol><li><span>1</span><span>Start a test relay.</span></li><li><span>2</span><span>Register a worker.</span></li><li><span>3</span><span>Queue a reply.</span></li><li><span>4</span><span>Verify it was posted.</span></li><li><span>5</span><span>Acknowledge handling.</span></li></ol></div></div></div>
+<footer class="foot"><div class="rule"></div><div class="line"><span>PR #105 - feat/local-relay-draft</span><span>-</span><span>opened 9 Dec 2026</span><span>-</span><span>last commit 28 Dec 2026</span><span>-</span><span>15 commits, +5052 / −317</span></div></footer></div>
+<script>
+  // Fit check: room left between the last content block and the footer.
+  // .page hides overflow, so without this an overfull page fails silently.
+  // render.sh prints the result from <html data-fit>.
+  document.fonts.ready.then(() => {
+    const page = document.querySelector('.page')
+    const foot = page.querySelector('.foot')
+    let bottom = 0
+    for (const el of page.children) {
+      if (el === foot || el.classList.contains('tab')) continue
+      bottom = Math.max(bottom, el.getBoundingClientRect().bottom)
+    }
+    const free = (foot.getBoundingClientRect().top - bottom) * 25.4 / 96
+    document.documentElement.dataset.fit = free >= 0 ? `ok, ${free.toFixed(1)} mm free above the footer` : `OVERFLOW by ${(-free).toFixed(1)} mm`
+  })
+</script>
+</body>
+</html>
