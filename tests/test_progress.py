@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 
 import pytest
 
@@ -495,14 +496,38 @@ def test_progress_takes_one_measure_plus_an_optional_time_estimate(env):
                         json={"body": "y", "progress": {"steps": steps, "expected_seconds": 240}})
         assert msg.status_code == 201, msg.text
         mid = msg.json()["id"]
-        # Adding a second measure on top of the stored one is rejected too...
+        # Adding a second measure on top of the stored one is rejected too.
         r = http.put(f"/messages/{mid}/progress", json={"state": "running", "percent": 50})
         assert r.status_code == 400 and "steps and percent" in r.text, r.text
-        # ...but switching by clearing the old one works, and the time estimate stays.
-        r = http.put(f"/messages/{mid}/progress", json={"state": "running", "steps": None, "current": 3, "total": 4})
-        assert r.status_code == 200, r.text
-        p = r.json()["progress"]
-        assert "steps" not in p and p["current"] == 3 and p["expected_seconds"] == 240
+    # The Python client distinguishes explicit null from omitted fields on each switch.
+    p = agent.set_progress(mid, steps=None, current=3, total=4)["progress"]
+    assert "steps" not in p and p["current"] == 3 and p["expected_seconds"] == 240
+    p = agent.set_progress(mid, current=None, total=None, percent=0)["progress"]
+    assert "current" not in p and "total" not in p and p["percent"] == 0
+    p = agent.set_progress(mid, percent=None, steps=steps)["progress"]
+    assert "percent" not in p and p["steps"] == steps and p["expected_seconds"] == 240
+
+
+def test_mixed_progress_from_an_older_board_can_be_updated_and_finished(env):
+    cid = env.op.create_channel("upgrade")["id"]
+    steps = [{"label": "Build", "status": "active"}]
+    mixed = {"current": 1, "total": 4, "percent": 0, "label": "Job", "expected_seconds": 60}
+    first, second = [env.op.post(cid, body, progress={"label": "Job"})["id"] for body in ("Build", "Test")]
+    # Simulate the payloads accepted before the single-measure rule.
+    env.close()
+    db = sqlite3.connect(env.data_dir / "board.db")
+    with db:
+        db.executemany("UPDATE message_progress SET payload_json=? WHERE message_id=?",
+                       [(json.dumps({**mixed, "steps": steps}), first), (json.dumps(mixed), second)])
+    db.close()
+    env.restart()
+
+    heartbeat = env.op.set_progress(first)["progress"]
+    assert heartbeat["steps"] == steps and heartbeat["expected_seconds"] == 60
+    assert not {"percent", "current", "total"}.intersection(heartbeat)
+    finished = env.op.set_progress(second, "done")["progress"]
+    assert finished["state"] == "done" and finished["label"] == "Job" and finished["percent"] == 0
+    assert "current" not in finished and "total" not in finished
 
 
 def test_progress_headline_shows_one_measure_and_the_time_estimate(env):

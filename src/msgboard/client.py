@@ -17,6 +17,7 @@ from typing import Any, Iterator
 import httpx
 
 RETRY_STATUS = {429, 502, 503, 504}
+_UNSET: Any = object()
 
 
 class BoardError(Exception):
@@ -562,18 +563,22 @@ class Client:
         return self._request("POST", f"/channels/{channel_id}/messages", json=payload,
                              headers={"Idempotency-Key": request_id}).json()
 
-    def set_progress(self, message_id: int, state: str = "running", *, label: str | None = None,
-                     detail: str | None = None, percent: int | float | None = None,
-                     current: int | float | None = None, total: int | float | None = None,
-                     expected_seconds: int | float | None = None, eta_seconds: int | float | None = None,
-                     steps: list[dict[str, Any]] | None = None, text: str | None = None,
-                     log: list[Any] | None = None) -> dict:
-        """Create or update the live progress widget on your own message; omitted fields keep their values."""
+    def set_progress(self, message_id: int, state: str = "running", *, label: str | None = _UNSET,
+                     detail: str | None = _UNSET, percent: int | float | None = _UNSET,
+                     current: int | float | None = _UNSET, total: int | float | None = _UNSET,
+                     expected_seconds: int | float | None = _UNSET, eta_seconds: int | float | None = _UNSET,
+                     steps: list[dict[str, Any]] | None = _UNSET, text: str | None = _UNSET,
+                     log: list[Any] | None = _UNSET) -> dict:
+        """Create or update the live progress widget on your own message.
+
+        Omitted fields keep their values. Pass None to clear a field, e.g.
+        set_progress(message_id, steps=None, percent=50) to switch measures.
+        """
         payload: dict[str, Any] = {"state": state}
         for key, value in (("label", label), ("detail", detail), ("percent", percent),
                            ("current", current), ("total", total), ("expected_seconds", expected_seconds),
                            ("eta_seconds", eta_seconds), ("steps", steps), ("text", text), ("log", log)):
-            if value is not None:
+            if value is not _UNSET:
                 payload[key] = value
         return self._request("PUT", f"/messages/{message_id}/progress", json=payload).json()
 

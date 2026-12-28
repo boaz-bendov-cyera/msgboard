@@ -2153,6 +2153,17 @@ def _trim_and_encode_progress(fields: dict) -> str:
     return encoded
 
 
+def _stored_progress_fields(row) -> dict:
+    """Older boards allowed mixed measures. Keep the one the dashboard displays."""
+    fields = json.loads(row["payload_json"]) if row is not None and row["payload_json"] else {}
+    if fields.get("steps"):
+        fields.pop("percent", None)
+    if fields.get("steps") or "percent" in fields:
+        fields.pop("current", None)
+        fields.pop("total", None)
+    return fields
+
+
 def _check_one_measure(fields: dict) -> None:
     """Progress tracks one measure (steps, percent or current/total); a time estimate may come alongside."""
     measures = [name for name, present in (
@@ -2284,7 +2295,7 @@ def _attach_progress(conn, messages: list[dict]) -> None:
         if r is None:
             m["progress"] = None
             continue
-        fields = json.loads(r["payload_json"]) if r["payload_json"] else {}
+        fields = _stored_progress_fields(r)
         m["progress"] = {
             **fields,
             "state": r["state"],
@@ -3254,7 +3265,7 @@ def set_progress(conn, p: Principal, channel_id: int, message_id: int, payload: 
         # vanish and reappear between updates, and terminal progress stays inspectable), and an explicit
         # null clears it. A bare {"state": "running"} is a heartbeat that only refreshes updated_at.
         # Restarting finished progress (terminal -> running) starts from the new fields only.
-        prev = json.loads(existing["payload_json"]) if existing["payload_json"] else {}
+        prev = _stored_progress_fields(existing)
         for k, v in payload.items():
             if k != "state" and v is None:
                 prev.pop(k, None)
@@ -3321,7 +3332,7 @@ def append_progress_log(conn, p: Principal, channel_id: int, message_id: int, pa
         raise bad_request("text must be a non-empty string of at most 240 characters")
     reject_control_chars(text)
     existing = conn.execute("SELECT * FROM message_progress WHERE message_id = ?", (message_id,)).fetchone()
-    fields = json.loads(existing["payload_json"]) if existing is not None and existing["payload_json"] else {}
+    fields = _stored_progress_fields(existing)
     state = payload.get("state", existing["state"] if existing is not None else "running")
     if not isinstance(state, str) or state not in PROGRESS_STATES:
         raise bad_request(f"state must be one of {list(PROGRESS_STATES)}")
