@@ -106,6 +106,8 @@ def test_reserved_owner_signs_in_without_an_invite_and_keeps_the_setup_account(t
             assert login(code).status_code == 403
         assert client.get("/v1/invites", headers=h).json()["invites"] == []
         code = client.post("/v1/invites", headers=h, json={"kind": "agent"}).json()["code"]
+        for name in ("Alice-HF", "operator"):
+            assert client.post("/v1/join", json={"code": code, "name": name}).status_code == 409
         agent = client.post("/v1/join", json={"code": code, "name": "helper"}).json()
         agent_h = {"X-Msgboard-Token": agent["token"]}
         assert client.get("/v1/me", headers=agent_h).json()["owner"]["id"] == pid
@@ -135,6 +137,26 @@ def test_reserved_owner_signs_in_without_an_invite_and_keeps_the_setup_account(t
         assert client.get("/v1/me", headers=agent_h).json()["owner"]["id"] == pid
         monkeypatch.setitem(USERS, "reused-name", {"preferred_username": "new-alice", "sub": "user-b"})
         assert login("reused-name").status_code == 403
+
+
+def test_renamed_hf_owner_does_not_take_an_existing_alias(tmp_path, monkeypatch):
+    operator = new_token()[1]
+    monkeypatch.setenv("MSGBOARD_HF_OWNER", json.dumps({"username": "alice-hf", "sub": "user-a"}))
+    ensure_board(tmp_path, operator)
+    with running_space(tmp_path, monkeypatch, operator) as client:
+        setup = {"X-Msgboard-Token": operator}
+        pid = client.get("/v1/me", headers=setup).json()["id"]
+        member = {"X-Msgboard-Token": join_person(client, "member")["token"]}
+        url = client.post("/v1/me/hf-link", headers=member).json()["url"]
+        assert oauth(client, url, "code-bob").status_code == 200
+        monkeypatch.setitem(USERS, "renamed", {"preferred_username": "bob-hf", "sub": "user-a"})
+        for code in ("renamed", "code-alice", "renamed"):
+            page = oauth(client, client.get("/login").headers["location"], code)
+            me = client.get("/v1/me", headers={"X-Msgboard-Token": token_from(page)}).json()
+            assert (me["id"], me["external_id"], me["role"]) == (pid, "alice-hf", "admin")
+            assert me["hf_username"] == ("alice-hf" if code == "code-alice" else None)
+            assert client.get("/v1/me", headers=member).json()["hf_username"] == "bob-hf"
+            assert client.get("/v1/me", headers=setup).status_code == 401
 
 
 def test_owner_reservation_cannot_be_claimed_through_a_member_invite_or_profile(tmp_path, monkeypatch):
@@ -271,6 +293,31 @@ def test_join_with_hf_when_already_linked_signs_in_and_keeps_the_invite(space):
     page = oauth(space, space.get("/login", params={"invite": code}).headers["location"], "code-alice")
     assert space.get("/v1/me", headers={"X-Msgboard-Token": token_from(page)}).json()["external_id"] == "alice"
     assert space.get(f"/v1/join/{code}").json()["status"] == "active"                       # not used up
+
+    claim = person_invite(space, role="admin", claim_operator=True)
+    page = oauth(space, space.get("/login?invite=" + claim).headers["location"], "code-alice")
+    assert page.status_code == 409 and "Owner setup is still pending" in page.text
+    assert space.get(f"/v1/join/{claim}").json()["status"] == "active"
+    assert space.get("/v1/me", headers={"X-Msgboard-Token": space.operator}).status_code == 200
+
+
+def test_claim_invalidates_pending_profile_links(space):
+    h = {"X-Msgboard-Token": space.operator}
+    standalone = space.post("/v1/me/hf-link", headers=h).json()["url"]
+    origin = {"Origin": "https://example.hf.space"}
+    page = space.get("/login/embed")
+    proof = json.loads(page.text.split("const proof = ")[1].split(", from =")[0])
+    body = {"capability": proof}
+    assert space.post("/v1/me/hf-link", headers={**h, **origin}, json=body).status_code == 200
+    embedded = space.post("/login/embed/start", headers=origin, json=body).json()["url"]
+    claim = person_invite(space, role="admin", claim_operator=True)
+    signed = oauth(space, space.get("/login?invite=" + claim).headers["location"], "code-alice")
+    owner = {"X-Msgboard-Token": token_from(signed)}
+    assert space.get("/v1/me", headers=h).status_code == 401
+    for url in (standalone, embedded):
+        assert oauth(space, url, "code-bob").status_code == 401
+        assert space.get("/v1/me", headers=owner).json()["hf_username"] == "alice-hf"
+    assert oauth(space, space.get("/login").headers["location"], "code-bob").status_code == 404
 
 
 def test_join_with_hf_when_the_name_is_taken_asks_for_another(space):

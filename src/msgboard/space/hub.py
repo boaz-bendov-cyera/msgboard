@@ -154,7 +154,7 @@ def deploy(space_id: str, *, token: str | None = None, operator_token: str | Non
                         space_secrets=[{"key": k, "value": v} for k, v in secrets.items()],
                         space_variables=[{"key": k, "value": v} for k, v in wanted.items()])
     if bucket is None:
-        api.create_bucket(bucket_id, private=True, exist_ok=True)
+        api.create_bucket(bucket_id, private=True, exist_ok=owner is None)
     if not created:  # each of these restarts the board
         for key, value in secrets.items():
             api.add_space_secret(space_id, key, value)

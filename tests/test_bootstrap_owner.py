@@ -39,6 +39,8 @@ def test_claim_renames_operator_and_preserves_identity(tmp_path):
             message = manager.post(channel, "Existing messages remain with their author")
             manager_id = manager.me()["id"]
             op.storage_put("notes.txt", b"before setup")
+            op.post(channel, "[notes](/v1/storage/operator/notes.txt)")
+            manager.storage_put("agent.txt", b"agent file")
             dm = op.open_dm(manager_id)
             note = op.post(dm["id"], "keep this note")
             task = manager.put_task("review", "keep this task")
@@ -47,9 +49,10 @@ def test_claim_renames_operator_and_preserves_identity(tmp_path):
             assert claim["max_uses"] == 1
             extra = op.create_invite("human", role="admin", claim_operator=True)
             signin = op._request("POST", f"/principals/{old_id}/signin-link").json()
-            with pytest.raises(BoardError) as error:
-                Client.join(server.url, claim["code"], "member")
-            assert error.value.status == 409
+            for name in ("member", "manager", "MANAGER"):
+                with pytest.raises(BoardError) as error:
+                    Client.join(server.url, claim["code"], name)
+                assert error.value.status == 409
             assert op.me()["id"] == old_id
             with personal, Client.join(server.url, claim["code"], "admin") as human:
                 owner_id = human.me()["id"]
@@ -60,6 +63,8 @@ def test_claim_renames_operator_and_preserves_identity(tmp_path):
                 assert human.task(task["id"])["id"] == task["id"]
                 assert human.storage_get("notes.txt") == b"before setup"
                 assert member.storage_get("notes.txt", handle="operator") == b"before setup"
+                assert manager.storage_get("agent.txt") == b"agent file"
+                assert human._request("GET", f"/channels/{channel}/export").status_code == 200
                 assert manager.me()["listen_to_everyone"] is True
                 with pytest.raises(BoardError) as error:
                     op.me()

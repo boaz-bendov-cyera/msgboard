@@ -591,12 +591,30 @@ def first_human_admin(conn):
         ORDER BY created_at, id LIMIT 1""").fetchone()
 
 
+def _reserved_handle(conn, name: str) -> bool:
+    """Keep the setup account's storage paths available before and after first sign-in."""
+    name = name.lower()
+    owner = _hf_owner(conn)
+    if name == "operator" or (owner and name == owner["username"].lower()):
+        return True
+    account = setup_account(conn)
+    return account is not None and name in (account["external_id"].lower(), (account["hf_username"] or "").lower())
+
+
+def _handle_taken(conn, name: str, pid: int) -> bool:
+    return conn.execute("""SELECT 1 FROM principals WHERE id != ?
+                           AND (lower(external_id) = lower(?) OR lower(hf_username) = lower(?))""",
+                        (pid, name, name)).fetchone() is not None
+
+
 def _claim_operator(conn, invite, inviter, name, display_name, now):
     """Redeem the setup account's one-use owner link without changing any principal IDs."""
     pid = inviter["id"]
     if (invite["target_id"] != pid or invite["role"] != "admin" or not is_placeholder(inviter) or _hf_owner(conn)
             or inviter["role"] != "admin" or inviter["hf_username"]):
         raise ApiError(410, "invite_inactive", "this setup link is no longer valid")
+    if _handle_taken(conn, name, pid):
+        raise conflict("name_taken", "this name is taken; pick another")
     _name_operator(conn, pid, name, display_name, now, invite["id"])
     return pid
 
@@ -1275,11 +1293,28 @@ def revoke_token(conn, p: Principal, cred_id: str, now: float) -> dict:
     return {"token_id": cred_id, "revoked": True}
 
 
+def change_hf_link(conn, p: Principal, username: str | None, now: float, sub: str | None = None) -> None:
+    # The account ID survives a claim. A profile-link popup opened by a retired session must not.
+    active = conn.execute("""SELECT 1 FROM credentials c JOIN principals p ON p.id = c.principal_id
+                             WHERE c.id = ? AND p.id = ? AND p.disabled = 0 AND c.revoked_at IS NULL
+                             AND (c.expires_at IS NULL OR c.expires_at > ?)""",
+                          (p.credential_id, p.id, now)).fetchone()
+    if not active:
+        raise unauthorized("this session has ended; sign in again")
+    set_hf_username(conn, p.id, username, now, sub)
+
+
 def set_hf_username(conn, principal_id: int, username: str | None, now: float, sub: str | None = None) -> None:
     owner = _hf_owner(conn)
-    if owner and (principal_id == setup_account(conn)["id"] or sub == owner["sub"]
+    setup = setup_account(conn)
+    is_setup = setup is not None and principal_id == setup["id"]
+    if owner and (is_setup or sub == owner["sub"]
                   or (username and username.lower() == owner["username"].lower())):
         raise forbidden("the board owner's Hugging Face account is fixed at creation")
+    if username:
+        taken = _handle_taken(conn, username, principal_id) if is_setup else _reserved_handle(conn, username)
+        if taken:
+            raise conflict("hf_linked_elsewhere", "that handle belongs to another board account")
     _save_hf_username(conn, principal_id, username, now)
 
 
@@ -1294,7 +1329,8 @@ def _save_hf_username(conn, principal_id: int, username: str | None, now: float)
           {"hf_username": username}, now)
 
 
-def sign_in_with_hf(conn, username: str, now: float, sub: str | None = None) -> dict:
+def sign_in_with_hf(conn, username: str, now: float, sub: str | None = None,
+                    invite_code: str | None = None) -> dict:
     """A verified subject names the reserved account once. Ordinary members still need a link."""
     owner = _hf_owner(conn)
     first_login = False
@@ -1303,10 +1339,13 @@ def sign_in_with_hf(conn, username: str, now: float, sub: str | None = None) -> 
         if row["disabled"] or row["role"] != "admin":
             raise forbidden("the board owner is no longer an active admin")
         first_login = is_placeholder(row)
+        # A renamed HF account may now share a handle with an agent or a stale member link.
+        # The verified subject still signs in, without taking the other account's alias.
+        alias = None if _handle_taken(conn, username, row["id"]) else username
         if first_login:
-            _name_operator(conn, row["id"], owner["username"], username, now)
-        if row["hf_username"] != username:
-            _save_hf_username(conn, row["id"], username, now)
+            _name_operator(conn, row["id"], owner["username"], alias or owner["username"], now)
+        if row["hf_username"] != alias:
+            _save_hf_username(conn, row["id"], alias, now)
         row = _principal_row(conn, row["id"])
     else:
         row = conn.execute("SELECT * FROM principals WHERE lower(hf_username) = lower(?) AND identity_type = 'user'",
@@ -1318,6 +1357,12 @@ def sign_in_with_hf(conn, username: str, now: float, sub: str | None = None) -> 
             raise not_found("no board identity is linked to this Hugging Face account")
         if row["disabled"]:
             raise forbidden("this account is disabled")
+    if invite_code:
+        invite = _find_invite(conn, invite_code)
+        if (invite and invite["kind"] == "human" and invite["target_id"] is not None
+                and invite["target_id"] != row["id"] and _invite_status(invite, now) == "active"):
+            raise conflict("hf_linked_elsewhere", "This Hugging Face account is already linked to another member. "
+                           "Owner setup is still pending. Use a different Hugging Face account.")
     _, token = _new_credential(conn, row["id"], None, now, replace=first_login)
     audit(conn, row["id"], "signin.hf", f"principal:{row['id']}", None, now)
     return {"token": token, "principal": principal_json(conn, row)}
@@ -1945,9 +1990,7 @@ def join(conn, code, name, display_name, now: float) -> dict:
     if row["kind"] == "human":
         if not isinstance(name, str) or not PERSON_NAME.match(name):
             raise bad_request("name must be 1 to 64 letters, digits, dots, dashes or underscores")
-        owner = _hf_owner(conn)
-        reserved = name.lower() == "operator" or (owner and name.lower() == owner["username"].lower())
-        if reserved or conn.execute(
+        if _reserved_handle(conn, name) or conn.execute(
                 "SELECT 1 FROM principals WHERE identity_type = 'user' AND lower(external_id) = lower(?)",
                 (name,)).fetchone():
             raise conflict("name_taken", "this name is taken; pick another")
@@ -1996,6 +2039,8 @@ def join(conn, code, name, display_name, now: float) -> dict:
         _, token = _new_credential(conn, existing["id"], inviter["id"], now)
         audit(conn, existing["id"], "join.again", f"principal:{existing['id']}", {"invite": row["id"]}, now)
         return {"token": token, "principal": principal_json(conn, existing), "created": False, "next": JOIN_NEXT}
+    if _reserved_handle(conn, name):
+        raise conflict("name_taken", "this name belongs to the board owner")
     pid = conn.execute(
         """INSERT INTO principals (issuer, external_id, identity_type, role, display_name, created_at, created_by,
                                    joined_via, owner_id, can_create_channels, invite_id)
