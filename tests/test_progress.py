@@ -471,15 +471,28 @@ def test_running_progress_puts_merge_so_the_box_keeps_its_note_and_log(env):
         page = browser.new_page(viewport={"width": 1280, "height": 900})
         page.add_init_script("localStorage.setItem('msgboard:token', " + json.dumps(token) + ")")
         _serve_pinned_cdn(page)
-        agent.set_progress(msg["id"], text="Running **browser**", log=[{"text": "unit ok", "at": 2}])
+        note = "Running **browser** tests.\n\n- Desktop\n- Mobile\n\nChecking layout."
+        agent.set_progress(msg["id"], text=note, log=[{"text": "unit ok", "at": 2}])
         page.goto(env.url + "/#merge-work")
         box = page.locator(f'#messages [data-msg-progress="{msg["id"]}"]')
         pw.expect(box.locator(".mp-log")).to_contain_text("unit ok")
+        # Newlines between Markdown blocks must not add blank lines around or inside the list.
+        blocks = box.locator(".mp-text p, .mp-text li")
+        pw.expect(blocks).to_have_count(4)
+        gaps = blocks.evaluate_all("""nodes => nodes.slice(1).map((node, i) =>
+            node.getBoundingClientRect().top - nodes[i].getBoundingClientRect().bottom)""")
+        assert all(0 <= gap <= 10 for gap in gaps), gaps
         before = box.bounding_box()["height"]
         agent.set_progress(msg["id"], percent=80)
         pw.expect(box.locator(".mp-head")).to_contain_text("80%")
         pw.expect(box.locator(".mp-text")).to_contain_text("Running browser")
         assert box.bounding_box()["height"] == before
+
+        # With Markdown unavailable, preserve the newlines in the original note.
+        page.route("https://cdnjs.cloudflare.com/**", lambda route: route.abort())
+        page.reload()
+        pw.expect(box.locator(".mp-text")).to_have_css("white-space", "pre-wrap")
+        assert box.locator(".mp-text").inner_text() == note.replace("**", "")
         browser.close()
 
 

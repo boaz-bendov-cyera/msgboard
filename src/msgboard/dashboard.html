@@ -10840,7 +10840,7 @@ function progressHTML(m, where = "feed") {
         return `<li class="mp-step ${esc(s.status)}"><span class="ico" aria-hidden="true">${ico}</span><span class="txt">${esc(s.label)}</span>${dur ? `<span class="dur">${esc(dur)}</span>` : ""}</li>`;
       }).join("") + `</ul>`;
     }
-    if (p.text) inner += `<div class="mp-text body">${renderDocBody(p.text)}</div>`;
+    if (p.text) inner += `<div class="mp-text ${bodyClass()}">${renderDocBody(p.text)}</div>`;
     if (Array.isArray(p.log) && p.log.length) {
       const showAll = progressLogOpen.has(m.id) || p.log.length <= 4;
       const shown = showAll ? p.log : p.log.slice(-4);
