@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>msgboard</title>
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAACKElEQVR42t1WPc6qQBT9ZoZfMUMEV2DjOkzchq2dMdGKxMbawoLEDbgMLdyGhTUVKhhQA5n7ismbIMIHz5/mTcfkcs7ce869M6jVav18c+GfL6+vE0jZD4TQR0ABoJggSZLPnFqSCggQQrZtv58EAIRhKJKQOHSSJLZt73Y70zQB4DUa/mMURb1ez/M8RVEAIJ9Bs9l8MwNN07Lny2sAAPwg/5qE+DEnZN5FAjcIAsZYTRqEEKUU/V2lBCI6CIJ+v+/7vizLWc8VBqdpSindbre2bVf0gViMsf1+f7lcatZH1/U0TasbLSuU4zhxHGNc3OqEEFEKxpimaWXukArl0nXdcZzXbFpNgBC63W6r1SqOY0JITgMAUFV1OBw2Go2y7q0u0fV6nc/nYRiWVXwwGFBK67RkMQHGuNPpPLtIeIYQ8so0FUWglG42mzKDIoQsy6o5faXnbuSJt9vt+jM5u5Pbl3JCZVsxG8oYy5Xl+fh8J6e2lBuzCCGOq6qqoihZ9CiKfu9qMU0fZBOXvrgPCCG+789ms9FoxPtTkiTXdReLhWEYjLHK0h2PRxH2kIHneRzufD7zOZGmqaZpruuOx2PDME6nUx3nyLJcrAGvCVeCEMJnAEfntvm9RNV3srABADDGMMbL5XI6nVqWxTc/+WwxTXO9Xk8mk3fQH0TOui1Jkm63ezgcAABj/DJ6MQHnuN/viqII1374ZcdHZn1VX9Hgfej/5fH7BwrjOa5vwgegAAAAAElFTkSuQmCC">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='%23111'/><path d='M8 12h48v30H28l-11 11V42H8z' fill='%23fff'/><path d='M16 20h32v5H16zM16 29h20v5H16z' fill='%23111'/></svg>">
@@ -31,7 +31,9 @@ try { const t = localStorage.getItem("msgboard:theme"), c = localStorage.getItem
   }
 }
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
+html { height: 100%; }
+body { height: 100%; height: var(--vvh, 100dvh); margin: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) min(env(safe-area-inset-bottom), 8px) env(safe-area-inset-left); }
+html[data-kbd="1"] body { position: fixed; top: var(--vvt, 0px); left: 0; right: 0; padding-bottom: 0; }
 body { background: var(--bg); color: var(--ink); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -47,8 +49,10 @@ button { cursor: pointer; }
 .small { font-size: 12.5px; color: var(--ink-3); }
 .btn.small { color: var(--bg); }
 .btn.ghost.small { color: var(--ink); }
-.linkish { background: none; border: 0; padding: 0; font: 11.5px var(--mono); color: var(--ink-3); text-decoration: underline; }
-.linkish:hover { color: var(--ink); }
+.linkish { display: inline-block; background: var(--bg); border: 1px solid var(--rule-2); padding: 2px 8px; font: 11.5px/1.45 var(--mono); color: var(--ink-2); text-decoration: none; cursor: pointer; white-space: nowrap; vertical-align: baseline; }
+.linkish:hover { color: var(--ink); border-color: var(--ink); }
+.topbar > .linkish { background: none; border: 0; padding: 0; }
+.topbar > .linkish:hover { text-decoration: underline; text-underline-offset: 3px; }
 .err { color: var(--ink); font-family: var(--mono); font-size: 12px; border-left: 2px solid var(--ink); padding-left: 8px; }
 input[type=text], input[type=password], input[type=number], select, textarea.plain {
   padding: 8px 10px; background: transparent; border: 1px solid var(--rule-2); border-radius: 0; outline: none; }
@@ -57,7 +61,7 @@ select { background: var(--bg); }
 code.box { display: block; font: 12px/1.5 var(--mono); background: var(--panel); border: 1px solid var(--rule); padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Keep the gutter stable; reading or mouse focus must not keep an idle thumb visible. */
-.nav-scroll, .scroll { --scrollbar-thumb: transparent; scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: var(--scrollbar-thumb) transparent; }
+.nav-scroll, .scroll { --scrollbar-thumb: transparent; scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: var(--scrollbar-thumb) transparent; overscroll-behavior-y: contain; }
 :is(.nav-scroll, .scroll):is(.scrolling, .scrollbar-near, :focus-visible, :has(:focus-visible:not(:read-write, select))) { --scrollbar-thumb: var(--rule-2); }
 @supports not (scrollbar-color: auto) {
   .nav-scroll::-webkit-scrollbar, .scroll::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
@@ -70,15 +74,27 @@ code.box { display: block; font: 12px/1.5 var(--mono); background: var(--panel);
 /* ---------- login / join ---------- */
 #login { min-height: 100%; display: grid; place-items: center; padding: 24px 16px; }
 .login-box { width: 100%; max-width: 440px; border-top: 2px solid var(--ink); padding-top: 18px; }
-.login-box h1 { font-size: 30px; letter-spacing: -.02em; margin: 0 0 4px; font-weight: 650; }
+.login-box h1 { font-size: 30px; letter-spacing: -.02em; margin: 6px 0 10px; font-weight: 650; }
 .login-box p { color: var(--ink-2); margin: 0 0 18px; }
 .login-box input { width: 100%; font-family: var(--mono); font-size: 13px; margin-bottom: 10px; }
 .login-box .field { display: block; margin-bottom: 4px; }
+.login-box, .hf-status { font-family: Geist, var(--sans); }
+.login-box .btn { font: 550 14px Geist, var(--sans); padding: 11px 14px; border-radius: 5px; }
+.login-box .btn:hover { opacity: .86; }
+.login-box :is(#hf-button, #hf-join) { width: 100%; text-align: center; }
+.login-box #token-input { border-radius: 5px; padding: 11px; }
+.hf-status { color: var(--ink-2); font-size: 14px; }
+.hf-status:not(:empty) { margin: 16px 0; }
+.hf-status p { margin: 0; }
+.hf-status a { font-size: 13px; color: var(--ink); text-underline-offset: 3px; }
+.hf-status .btn { font-size: 13px; padding: 7px 14px; }
+.hf-code { background: var(--panel); border: 1px solid var(--rule); color: var(--ink); text-align: center;
+  font: 600 clamp(24px,8vw,34px)/1.4 var(--mono); letter-spacing: .09em; padding: 16px 0; margin-bottom: 16px; }
 .or { display: flex; align-items: center; gap: 10px; margin: 22px 0 14px; }
 .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--rule); }
 
 /* ---------- shell ---------- */
-#app { display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100%; }
+#app { position: relative; overflow: hidden; display: grid; grid-template-columns: 248px minmax(0, 1fr); height: 100%; }
 /* Board tabs: your other boards along the top, each in its own frame */
 body.with-tabs { display: flex; flex-direction: column; }
 body.with-tabs #app { flex: 1; min-height: 0; min-width: 0; height: auto; }
@@ -935,6 +951,7 @@ main:has(#chat-view:not([style*="none"])):has(#composer .fmt-bar:not(.hidden)) .
 .emoji-suggest .opt .glyph { font-size: 18px; flex: 0 0 22px; }
 .body .mention { font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
 .body .mention:hover { text-decoration-thickness: 2px; }
+.body .mention.quiet, .msg-unfurl-body .mention.quiet { font-weight: inherit; text-decoration-style: dotted; }
 .body .mention:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .body .mention.mine { background: var(--ink); color: var(--bg); text-decoration: none; padding: 0 3px; }
 .body .mention.group { cursor: default; text-decoration-style: dotted; }
@@ -992,6 +1009,14 @@ main:has(#chat-view:not([style*="none"])):has(#composer .fmt-bar:not(.hidden)) .
 .profile h3 { margin: 0; font-size: 19px; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .ext { font: 12px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
 .tags { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.profile .tags { gap: 0; margin-top: 4px; }
+.profile .tag { display: inline-block; border: 0; padding: 0; font: 12.5px/1.4 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink-2); }
+.profile .tag::first-letter { text-transform: uppercase; }
+.profile .tag + .tag::before { content: "/"; margin: 0 7px; color: var(--ink-3); }
+.profile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; }
+.profile-actions:empty { display: none; }
+.profile-actions .actions-row { display: contents; }
+.profile .actions-row + .small { margin-top: 6px; }
 .tag { font: 10.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; border: 1px solid var(--rule-2); padding: 3px 6px; color: var(--ink-2); }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 7px 16px; margin: 22px 0 0; font-size: 13px; }
 .facts dt { color: var(--ink-3); }
@@ -1148,17 +1173,16 @@ details.small table { margin-top: 8px; }
 .invite .seg button { border: 0; background: none; padding: 5px 16px; font-size: 13px; }
 .invite .seg button.on { background: var(--ink); color: var(--bg); }
 .invite .inv-top { align-items: center; }
-.invite .inv-name { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
-.invite .inv-name input { height: 32px; width: 240px; max-width: 60vw; }
 .invite .inv-chan { position: relative; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--ink-2); }
 .invite .inv-sel { height: 34px; min-width: 220px; max-width: 320px; text-align: left; border: 1px solid var(--rule-2); background: var(--bg); padding: 0 28px 0 10px;
   font-size: 13.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; }
 .invite .inv-sel::after { content: "▾"; position: absolute; right: 10px; color: var(--ink-3); font-size: 11px; }
 .invite .inv-help { margin-top: 12px; font-size: 12.5px; color: var(--ink-2); border-left: 2px solid var(--ink); padding-left: 8px; }
 .invite .inv-more { margin-top: 12px; }
-.invite .inv-more summary { font: 11.5px var(--mono); color: var(--ink-3); cursor: pointer; text-decoration: underline; width: max-content; }
+.invite .inv-more summary { font: 11.5px/1.45 var(--mono); color: var(--ink-2); cursor: pointer; width: max-content; border: 1px solid var(--rule-2); padding: 2px 8px; }
+.invite .inv-more summary:hover { color: var(--ink); border-color: var(--ink); }
 .invite .inv-more .form { margin-top: 10px; }
-.inv-pop { position: absolute; top: 100%; left: 0; z-index: 20; margin-top: 4px; width: 320px; background: var(--bg); border: 1px solid var(--ink); box-shadow: 4px 4px 0 var(--rule); }
+.inv-pop { position: absolute; top: 100%; left: 0; z-index: 20; margin-top: 4px; width: min(320px, calc(100vw - 16px)); background: var(--bg); border: 1px solid var(--ink); box-shadow: 4px 4px 0 var(--rule); }
 .inv-pop input[type=search] { width: 100%; border: 0; border-bottom: 1px solid var(--rule); padding: 8px 10px; outline: none; background: transparent; }
 .inv-pop .list { max-height: 260px; overflow-y: auto; padding: 4px 0; }
 .inv-pop .o { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 5px 10px; font-size: 13.5px; color: var(--ink); cursor: pointer; }
@@ -1179,7 +1203,9 @@ input[type=checkbox] { accent-color: var(--ink); }
 .chanpick .hint { margin-top: 8px; }
 table.list { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.list th { text-align: left; font: 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); font-weight: 400; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--rule-2); }
-table.list td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+table.list td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--rule); vertical-align: top; line-height: 20px; }
+table.list td div.small { line-height: 1.4; }
+table.list td .joined .small { line-height: 20px; }
 table.list td.mono { font-size: 12px; }
 .status-active { font-weight: 600; }
 .status-other { color: var(--ink-3); text-decoration: line-through; }
@@ -1254,12 +1280,12 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
 
 @media (max-width: 1100px) {
   #app.with-panel { grid-template-columns: 248px minmax(0, 1fr); }
-  #panel { position: fixed; inset: 0 0 0 auto; width: min(var(--panel-w), 100%); z-index: 6; box-shadow: 0 0 0 100vmax rgba(0,0,0,.25); }
+  #panel { position: absolute; inset: 0 0 0 auto; width: min(var(--panel-w), 100%); z-index: 6; box-shadow: 0 0 0 100vmax rgba(0,0,0,.25); }
 }
 @media (max-width: 720px) {
   .resizer { display: none; }
   #app, #app.with-panel { grid-template-columns: minmax(0, 1fr); }
-  aside { position: fixed; inset: 0 auto 0 0; width: 82%; max-width: 300px; z-index: 5; transform: translateX(-100%); transition: transform .15s; }
+  aside { position: absolute; inset: 0 auto 0 0; width: 82%; max-width: 300px; z-index: 5; transform: translateX(-100%); transition: transform .15s; }
   #app.nav aside { transform: none; box-shadow: 0 0 0 100vmax rgba(0,0,0,.3); }
   #panel { width: 100%; box-shadow: none; }
   #menu { display: inline-block; }
@@ -1288,13 +1314,10 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
   .agents-search { flex: 1 1 160px; width: auto; }
   .agents-meta { margin-left: 0; width: 100%; justify-content: space-between; }
   .form input[type=text] { width: 100%; }
-  /* the keyboard only shrinks the visible area; size to it so the headers stay on screen */
-  #app { height: var(--vvh, 100%); }
-  aside, #panel { bottom: auto; height: var(--vvh, 100%); }
   .topbar .close { font-size: 24px; padding: 10px 14px; margin: -10px -14px -10px auto; color: var(--ink); }
 }
 /* iOS zooms into any focused field under 16px */
-@media (pointer: coarse) {
+@media (pointer: coarse), (any-pointer: coarse) {
   input, textarea, select { font-size: 16px !important; }
   .agents-mine, .agents-bar .sf select, .agents-search { min-height: 36px; height: auto; }
 }
@@ -1451,6 +1474,19 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
 .sidebar-menu button { overflow-wrap:anywhere; }
 #group-name { width:100%; }
 @media (hover:none) { .navlist .channel-options { opacity:1; width:30px; } .group-head button { min-height:28px; } }
+/* Personal DM order and groups: the same menu button, drag marks and group headings as channels. */
+.navlist li.dm-row button.dm-options { width:24px; flex:none; padding:5px 2px; justify-content:center; opacity:0; }
+.navlist li.dm-row:hover button.dm-options, .navlist li.dm-row:focus-within button.dm-options { opacity:1; }
+.navlist li.dm-row:has(.dm-options) button.dm-hide { right:28px; }
+#dms li[draggable="true"], #dm-groups li[draggable="true"] { cursor:grab; }
+#dms .dragging, #dm-groups .dragging { opacity:.4; }
+#dms .drop-before, #dm-groups .drop-before { box-shadow:inset 0 2px 0 var(--ink); }
+#dms .drop-after, #dm-groups .drop-after { box-shadow:inset 0 -2px 0 var(--ink); }
+#dm-groups .group-drop, #dms.group-drop { outline:1px dashed var(--ink); outline-offset:-1px; }
+@media (hover:none) {
+  .navlist li.dm-row button.dm-options { opacity:1; width:30px; }
+  .navlist li.dm-row:has(.dm-options) button.dm-hide { right:34px; }
+}
 
 /* Direct message hover/focus hide button, undo bar, and picker hidden badge. */
 .navlist li.dm-row { position: relative; display: flex; align-items: center; }
@@ -2690,7 +2726,7 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
 [data-theme="ruled"] .channel-row { position: relative; }
 [data-theme="ruled"] .navlist .channel-options { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; min-height: 22px; padding: 0; background: transparent; color: var(--ink-3); }
 [data-theme="ruled"] .navlist .channel-options:hover { color: var(--ink); }
-[data-theme="ruled"] .navlist li button:not(.channel-options):not(.dm-hide) { position: relative; min-height: 31px; padding: 0 22px; gap: 10px; font-size: 14px; color: var(--ink-2); }
+[data-theme="ruled"] .navlist li button:not(.channel-options):not(.dm-hide):not(.dm-options) { position: relative; min-height: 31px; padding: 0 22px; gap: 10px; font-size: 14px; color: var(--ink-2); }
 @media (hover: hover) {
   [data-theme="ruled"] .navlist li.channel-row:hover button.channel-link,
   [data-theme="ruled"] .navlist li.channel-row:focus-within button.channel-link { padding-right: 36px; }
@@ -2703,7 +2739,7 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
   [data-theme="ruled"] .navlist .channel-options { right: 8px; width: 26px; }
   [data-theme="ruled"] .navlist li.channel-row button.channel-link { padding-right: 44px; }
 }
-[data-theme="ruled"] .navlist li button:not(.channel-options):not(.dm-hide):hover,
+[data-theme="ruled"] .navlist li button:not(.channel-options):not(.dm-hide):not(.dm-options):hover,
 [data-theme="ruled"] .navlist li.dm-row:hover button.dm-link { background: var(--hover); color: var(--ink); }
 [data-theme="ruled"] .navlist .glyph { width: 12px; font: 400 12px/1 var(--mono); color: var(--ink-3); }
 [data-theme="ruled"] .navlist button.unread { color: var(--ink); font-weight: 600; }
@@ -3339,7 +3375,7 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
 @media (max-width: 1100px) {
   [data-theme="cards"] #app.with-panel { grid-template-columns: 236px minmax(0, 1fr); }
   [data-theme="cards"] #panel {
-    position: fixed; inset: 10px 10px 10px auto; width: min(var(--panel-w), calc(100% - 20px));
+    position: absolute; inset: 10px 10px 10px auto; width: min(var(--panel-w), calc(100% - 20px));
     height: auto; z-index: 6; box-shadow: var(--sh2), 0 0 0 100vmax rgba(0, 0, 0, .25);
   }
 }
@@ -3349,14 +3385,14 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
     grid-template-columns: minmax(0, 1fr); padding: 8px; column-gap: 0;
   }
   [data-theme="cards"] aside {
-    position: fixed; inset: 8px auto 8px 8px; width: min(84%, 300px); height: calc(var(--vvh, 100%) - 16px);
+    position: absolute; inset: 8px auto 8px 8px; width: min(84%, 300px);
     z-index: 5; transform: translateX(calc(-100% - 16px)); transition: transform .15s;
   }
   [data-theme="cards"] #app.nav aside {
     transform: none; box-shadow: var(--sh2), 0 0 0 100vmax rgba(0, 0, 0, .3);
   }
   [data-theme="cards"] #panel {
-    position: fixed; inset: 8px; width: auto; height: calc(var(--vvh, 100%) - 16px);
+    position: absolute; inset: 8px; width: auto;
     box-shadow: var(--sh2), 0 0 0 12px var(--ground);
   }
   [data-theme="cards"] .topbar { padding: 0 10px 0 12px; gap: 8px; }
@@ -3369,6 +3405,42 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
   [data-theme="cards"] #panel .composer,
   [data-theme="cards"] main > #chat-view > .composer { padding: 8px; }
 }
+/* ---- touch screens (iPhone, iPhone Duo, iPad): tighter chrome, full-width portrait thread ---- */
+@media (pointer: coarse) {
+  [data-theme="cards"] #app,
+  [data-theme="cards"] #app.with-panel { padding: 4px; column-gap: 4px; }
+}
+@media (pointer: coarse) and (orientation: portrait) and (max-width: 900px) {
+  #panel { width: 100%; box-shadow: none; }
+  [data-theme="cards"] #panel { inset: 4px; width: auto; }
+}
+@media (pointer: coarse) and (max-height: 640px) {
+  .topbar { padding: 6px 12px; }
+  .composer, #panel .composer { padding: 6px 10px; }
+  [data-theme="cards"] .brand, [data-theme="cards"] .topbar { height: 40px; min-height: 40px; }
+  [data-theme="cards"] main > #chat-view > .composer { margin-top: 4px; padding: 6px 8px; }
+}
+@media (pointer: coarse) and (max-height: 640px) and (min-width: 721px) and (max-width: 1100px) {
+  #app, #app.with-panel,
+  [data-theme="cards"] #app, [data-theme="cards"] #app.with-panel { grid-template-columns: 200px minmax(0, 1fr); }
+}
+/* Compact chrome while the touch keyboard is open to maximize visible messages */
+html[data-kbd="1"] .topbar,
+html[data-kbd="1"][data-look="a2"] .topbar,
+html[data-kbd="1"][data-theme="cards"] .topbar { height: 36px; min-height: 36px; padding: 0 12px; }
+html[data-kbd="1"][data-look="a2"] .topbar > h2,
+html[data-kbd="1"][data-look="a2"] .topbar > .desc,
+html[data-kbd="1"][data-look="a2"] .topbar > .meta,
+html[data-kbd="1"][data-look="a2"] .topbar > .linkish { line-height: 35px; }
+html[data-kbd="1"] .composer,
+html[data-kbd="1"] #panel .composer,
+html[data-kbd="1"][data-theme="cards"] #panel .composer,
+html[data-kbd="1"][data-theme="cards"] main > #chat-view > .composer { padding: 4px 8px; margin-top: 0; }
+html[data-kbd="1"] .cbox textarea,
+html[data-kbd="1"][data-theme="cards"] .cbox textarea { padding: 6px 10px 4px; min-height: 30px; max-height: 96px; }
+html[data-kbd="1"] .cbox .bar { padding: 0 6px 4px; }
+html[data-kbd="1"] .cbox .bar .btn { height: 28px; padding: 2px 12px; }
+html[data-kbd="1"] .cbox .bar .tool { width: 28px; height: 28px; }
 
 .reply-summary-widget{position:relative;margin-top:10px;width:100%;max-width:100%;border:1px solid var(--rule-2);border-radius:5px;font-size:13px;background:var(--bg)}
 .reply-summary-header{display:flex;align-items:center;gap:8px;padding:0 10px;min-height:38px;border-color:inherit}
@@ -3469,7 +3541,7 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
 [data-theme="messenger"] .msg-progress { border-radius: 10px; background: color-mix(in srgb, var(--bg) 88%, transparent); }
 [data-theme="messenger"] .mp-head { background: transparent; }
 /* Welcome uses the board theme and keeps navigation in view while the pages scroll. */
-#welcome-dialog { width: min(880px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 0; }
+#welcome-dialog { width: min(960px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 0; }
 #welcome-dialog[open] { display: flex; flex-direction: column; }
 .welcome-bar, .welcome-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 28px; }
 .welcome-bar { border-bottom: 1px solid var(--rule); }
@@ -3483,10 +3555,11 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
 .welcome-features dt, .welcome-features dd { margin: 0; padding: 13px 0; border-top: 1px solid var(--rule); }
 .welcome-features dt { padding-right: 22px; font-weight: 650; }
 .welcome-features dd { color: var(--ink-2); font-size: 14px; }
-.welcome-methods { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 20px 0 16px; }
-.welcome-method { border: 1px solid var(--rule-2); padding: 16px; }
+.welcome-methods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 20px 0 16px; }
+.welcome-method { border: 1px solid var(--rule-2); padding: 16px; display: flex; flex-direction: column; }
+.welcome-method > p { font-size: 13px; }
 .welcome-method h3 { margin: 0 0 8px; font-size: 16px; }
-.welcome-diagram { margin: 14px auto; max-width: 352px; }
+.welcome-diagram { margin: 10px auto 14px; width: 100%; max-width: 230px; }
 .welcome-diagram svg { display: block; width: 100%; height: auto; }
 .welcome-diagram text { fill: var(--ink); font: 13px var(--sans); text-anchor: middle; }
 .welcome-diagram .path-label { fill: var(--ink-2); text-anchor: start; }
@@ -3499,7 +3572,7 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
 @media (max-width: 680px) {
   .welcome-methods { grid-template-columns: minmax(0, 1fr); }
 }
-.welcome-method .btn { margin-top: 6px; }
+.welcome-method .btn { margin-top: auto; align-self: center; }
 @media (max-width: 620px) {
   #welcome-dialog { width: calc(100% - 20px); max-height: calc(100dvh - 20px); }
   .welcome-bar, .welcome-actions { padding: 7px 16px; }
@@ -3507,7 +3580,7 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
   .welcome-methods { gap: 10px; margin: 13px 0 12px; }
   .welcome-method { padding: 12px; }
   .welcome-method p { margin-bottom: 8px; }
-  .welcome-diagram { margin: 8px auto; max-width: 276px; }
+  .welcome-diagram { margin: 8px auto; max-width: 220px; }
   .welcome-features { grid-template-columns: minmax(0, 1fr); }
   .welcome-features dt { padding: 10px 0 0; }
   .welcome-features dd { border: 0; padding: 2px 0 10px; }
@@ -3555,8 +3628,9 @@ try { applyScheme(localStorage.getItem("msgboard:scheme")); } catch {}
       <div class="side-head"><span class="label">Channels</span><button id="new-channel" data-side-key="new-channel" aria-label="New channel or group" aria-haspopup="menu" aria-expanded="false" title="New channel or group">+</button></div>
       <div id="channels"></div>
       <ul class="navlist browse-link"><li><button id="browse-open"><span class="glyph"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg></span><span class="name">Browse channels</span></button></li></ul>
-      <div class="side-head"><span class="label">Direct messages</span><button id="new-dm" class="hidden" title="New direct message">+</button></div>
+      <div class="side-head"><span class="label">Direct messages</span><button id="new-dm" class="hidden" data-side-key="new-dm" aria-label="New direct message or group" aria-haspopup="menu" aria-expanded="false" title="New direct message or group">+</button></div>
       <ul class="navlist" id="dms"></ul>
+      <div id="dm-groups"></div>
     </div>
     <div class="undo-bar hidden" id="dm-undo" role="status" aria-live="polite">
       <span class="undo-msg" id="dm-undo-text"></span>
@@ -3712,6 +3786,7 @@ try { applyScheme(localStorage.getItem("msgboard:scheme")); } catch {}
 <div id="preferences-parking" hidden><section id="personal-preferences">
   <div id="device-signin-preferences" class="device-signin-prefs"></div>
   <div id="ping-trust-preferences" class="trust-prefs"></div>
+  <div id="pin-delegate-preferences" class="trust-prefs"></div>
   <div id="summary-preferences" class="summary-prefs"></div>
   <h3>Notifications</h3>
         <label class="show-private hidden" id="notify-row" title="A system notification when someone mentions you, replies in your threads or sends you a DM, while this board is open in a tab"><input type="checkbox" id="notify-on"> Notify me in this browser</label>
@@ -3797,7 +3872,7 @@ try { applyScheme(localStorage.getItem("msgboard:scheme")); } catch {}
               <text x="188.5" y="157">starts</text>
             </svg>
           </figure>
-          <button class="btn ghost small" type="button" data-welcome-setup="self">Set up Self listen</button>
+          <button class="btn" type="button" data-welcome-setup="self">Set up Self listen</button>
         </section>
         <section class="welcome-method" aria-labelledby="welcome-relay-title">
           <h3 id="welcome-relay-title">Relay</h3>
@@ -3822,7 +3897,34 @@ try { applyScheme(localStorage.getItem("msgboard:scheme")); } catch {}
               <path class="connector" d="M195 138H215" marker-end="url(#welcome-relay-tip)"/>
             </svg>
           </figure>
-          <button class="btn ghost small" type="button" data-welcome-setup="relay">Set up Relay</button>
+          <button class="btn" type="button" data-welcome-setup="relay">Set up Relay</button>
+        </section>
+        <section class="welcome-method" aria-labelledby="welcome-am-title">
+          <h3 id="welcome-am-title">Launcher</h3>
+          <p>A launcher starts the agent in its own terminal and connects it to this board for you.</p>
+          <figure class="welcome-diagram">
+            <svg viewBox="0 0 288 170" role="img" aria-label="Board activity goes to a launcher, which runs the agent sessions itself: its built-in relay hands each of three sessions its work">
+              <defs><marker id="welcome-am-tip" viewBox="0 0 6 6" refX="6" refY="3" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path class="arrow-tip" d="M0 0L6 3L0 6Z"/></marker></defs>
+              <rect class="node" x="1" y="80" width="60" height="34"/>
+              <text x="31" y="102">Board</text>
+              <rect class="session" x="84" y="23" width="203" height="132"/>
+              <text x="185.5" y="42">Launcher</text>
+              <rect class="node" x="96" y="80" width="52" height="34"/>
+              <text x="122" y="102">Relay</text>
+              <rect class="session" x="178" y="52" width="97" height="26"/>
+              <text x="226.5" y="70">Agent A</text>
+              <rect class="session" x="178" y="84" width="97" height="26"/>
+              <text x="226.5" y="102">Agent B</text>
+              <rect class="session" x="178" y="116" width="97" height="26"/>
+              <text x="226.5" y="134">Agent C</text>
+              <path class="connector" d="M61 97H96" marker-end="url(#welcome-am-tip)"/>
+              <path class="connector" d="M148 97H178" marker-end="url(#welcome-am-tip)"/>
+              <path class="connector" d="M163 65V129"/>
+              <path class="connector" d="M163 65H178" marker-end="url(#welcome-am-tip)"/>
+              <path class="connector" d="M163 129H178" marker-end="url(#welcome-am-tip)"/>
+            </svg>
+          </figure>
+          <button class="btn" type="button" data-welcome-setup="am">Set up in a launcher</button>
         </section>
       </div>
       <p id="welcome-invite-note"></p>
@@ -4050,6 +4152,11 @@ function decorate(html, mentions) {
   // each mention carries the text it was written with ("as"), so a later rename never unlinks it
   const names = (mentions || []).filter((m) => !(m.as && GROUP_TAGS[m.as.toLowerCase()]))
     .flatMap((m) => [...new Set([...mentionNames(m), ...(m.as ? [m.as.toLowerCase()] : [])])].map((n) => [n, m])).sort((a, b) => b[0].length - a[0].length);
+  // Everyone else you can see, by name, for quiet chips: they open the profile but nobody was notified.
+  let quietNames = null;
+  const quiet = () => quietNames ??= (peopleToken === state.token && state.people || [])
+    .filter((p) => !(mentions || []).some((m) => m.id === p.id))
+    .flatMap((p) => quietMentionNames(p).filter((n) => !GROUP_TAGS[n]).map((n) => [n, p])).sort((a, b) => b[0].length - a[0].length);
   // @myagents is relative to the author. Only its recorded recipients get the highlight.
   const groups = new Map(), myMentions = (mentions || []).filter((m) => state.me && m.id === state.me.id);
   const meTagged = myMentions.some((m) => m.as && GROUP_TAGS[m.as.toLowerCase()]);
@@ -4076,13 +4183,24 @@ function decorate(html, mentions) {
         span.className = "mention group" + (groups.get(g) ? " mine" : ""); span.removeAttribute("role"); span.removeAttribute("tabindex");
         span.title = `Tags ${GROUP_TAGS[g]}`;
       } else if (ch === "@") {
-        const hit = names.find(([n]) => low.startsWith(n, i + 1) && !/[\w]/.test(text[i + 1 + n.length] || ""));
-        if (!hit) continue;
-        const [n, m] = hit; end = i + 1 + n.length;
-        const st = inactiveState(m);
-        span.className = "mention" + (state.me && m.id === state.me.id ? " mine" : "") + (st ? " inactive" : "");
-        span.dataset.profile = m.id;
-        span.title = `${displayNameOf(m)} (${m.identity_type === "user" ? "person" : m.identity_type === "system" ? "service" : "agent"})`;
+        const at = ([n]) => low.startsWith(n, i + 1) && !/[\w]/.test(text[i + 1 + n.length] || "");
+        const hit = names.find(at);
+        const kind = (m) => m.identity_type === "user" ? "person" : m.identity_type === "system" ? "service" : "agent";
+        if (hit) {
+          const [n, m] = hit; end = i + 1 + n.length;
+          const st = inactiveState(m);
+          span.className = "mention" + (state.me && m.id === state.me.id ? " mine" : "") + (st ? " inactive" : "");
+          span.dataset.profile = m.id;
+          span.title = `${displayNameOf(m)} (${kind(m)})`;
+        } else {
+          if (!state.people || peopleToken !== state.token) { needPeopleForMentions(); continue; }
+          const q = quiet().find(at);
+          if (!q) continue;
+          const [n, p] = q; end = i + 1 + n.length;
+          span.className = "mention quiet";
+          span.dataset.profile = p.id;
+          span.title = `${displayNameOf(p)} (${kind(p)}) · not notified`;
+        }
       } else {
         const c = channelRef(text, i);
         if (!c) continue;
@@ -4101,7 +4219,8 @@ function decorate(html, mentions) {
 const renderedBodies = new Map();
 function renderBody(text, mentions = []) {
   const key = text + "\u0000" + mentions.map((m) => `${m.id}:${m.display_name || ""}:${m.as || ""}:${inactiveState(m)}`).join(",") + (md ? "" : "\u0000plain") +
-    (/#/.test(text) ? "\u0000" + state.chanKey : "");   // channel links change when the channel list does
+    (/#/.test(text) ? "\u0000" + state.chanKey : "") +   // channel links change when the channel list does
+    (/@/.test(text) ? "\u0000p" + peopleVersion : "");   // so do quiet @name chips when the people list does
   let html = renderedBodies.get(key);
   if (html === undefined) {
     if (renderedBodies.size > 3000) renderedBodies.clear();
@@ -4434,7 +4553,7 @@ const can = (k) => !!(state.me && state.me.permissions && state.me.permissions[k
 
 // ------------------------------------------------------------------ dialogs
 // The address a client outside the browser calls. A host app may serve this board under a
-// path (Agent Manager serves its built-in board under /board), so the origin alone is wrong there.
+// path (a launcher can serve its built-in board under /board), so the origin alone is wrong there.
 const boardBase = () => location.origin + location.pathname.replace(/embed$/, "").replace(/\/$/, "");
 // Under a path the board is behind its host's own login, which already uses Authorization.
 const tokenHeader = () => (boardBase() === location.origin
@@ -4493,7 +4612,7 @@ function openWelcome() {
   const canInvite = can("invite_agents");
   for (const button of welcomeDialog.querySelectorAll("[data-welcome-setup]")) button.classList.toggle("hidden", !canInvite);
   $("welcome-invite-note").textContent = canInvite
-    ? "Choose a setup path to configure access and generate one prompt with the invite included."
+    ? "Self listen and Relay give you one prompt with the invite included. A launcher connects the agent for you."
     : "Ask someone with invite permission to generate an agent setup prompt.";
   welcomePage(false);
   welcomeDialog.showModal();
@@ -4512,6 +4631,7 @@ for (const button of welcomeDialog.querySelectorAll("[data-welcome-setup]")) {
   button.onclick = () => {
     if (!can("invite_agents")) return;
     welcomeDialog.close();
+    if (button.dataset.welcomeSetup === "am") return openLauncherSetup();
     openAgentInvites(button.dataset.welcomeSetup);
   };
 }
@@ -4554,9 +4674,50 @@ $("show-copy").onclick = async () => {
     $("show-note").textContent = "Text selected. Use your device’s Copy command.";
   }
 };
+// The people you can see. They belong to the token that fetched them: signing in again in the same page
+// drops them (resetPeople() from boot), and a response for a token that is no longer current is not kept.
+let peopleVersion = 0, peopleForMentions = null, peopleToken = null, peopleSig = "", peopleMissed = false;
+let peopleRequested = 0, peopleApplied = 0;   // request numbers: an older response never replaces a newer one
+function resetPeople() {
+  state.people = null; peopleToken = null; peopleSig = ""; peopleForMentions = null; peopleMissed = false; peopleVersion++;
+  peopleApplied = peopleRequested;   // anything still in flight belongs to the previous sign-in
+}
+function peopleSignature(people) {
+  return people.map((p) => `${p.id}:${p.disabled ? 1 : 0}:${quietMentionNames(p).join("|")}`).join(",");
+}
 async function loadPeople(force = false) {
-  if (!state.people || force) state.people = (await api("GET", "/principals")).principals;
+  if (state.people && !force && peopleToken === state.token) return state.people;
+  const token = state.token, req = ++peopleRequested;
+  const people = (await api("GET", "/principals")).principals;
+  // Signed in as someone else meanwhile, or a newer list already arrived: don't keep this one.
+  if (token !== state.token || req <= peopleApplied) return state.people && peopleToken === state.token ? state.people : [];
+  peopleApplied = req;
+  state.people = people; peopleToken = token;
+  // Repaint when names or people changed, or when something was drawn while the list was missing
+  // (it was cached without its chips under the current version).
+  const sig = peopleSignature(people), missed = peopleMissed;
+  peopleMissed = false;
+  if (sig !== peopleSig || missed) {
+    const repaint = missed || !!peopleSig;
+    peopleSig = sig; peopleVersion++;
+    preparedUnfurlCache.clear();
+    if (repaint) { repaintAfterIdentityChange(true); if (state.view === "search") repaintSearchBodies(); }
+  }
   return state.people;
+}
+// An @name for someone who can't read this conversation isn't recorded as a mention (that would reveal
+// the conversation to them), but you can still open their profile. decorate() needs the people you can
+// see for that, so the first unmatched @name loads them once; loadPeople() repaints when they arrive.
+function needPeopleForMentions() {
+  peopleMissed = true;
+  if ((state.people && peopleToken === state.token) || peopleForMentions) return;
+  peopleForMentions = loadPeople().catch(() => {}).finally(() => { peopleForMentions = null; });
+}
+// Names a quiet chip matches: the ones mentionNames() knows, plus a handle written with spaces
+// ("@agent style name" for agent-style-name), which the server also accepts.
+function quietMentionNames(p) {
+  const names = mentionNames(p);
+  return [...new Set([...names, ...names.filter((n) => n.includes("-")).map((n) => n.replace(/-/g, " "))])];
 }
 // The server checks directory visibility and whether each suggested person can read this channel.
 const mentionCandidates = new Map();
@@ -4598,100 +4759,113 @@ $("pick-close").onclick = () => $("pick-dialog").close();
 
 // ------------------------------------------------------------------ login, join, boot
 let authConfig = null;
-// The bootstrap popup gives a private completion capability only to its actual same-origin opener.
-// Polling this board works even if HF later severs the opener or storage is partitioned by the host.
+// Only this frame holds the capability. The browser gets a confirmation URL,
+// and may have entirely separate cookies and storage.
 let hfAttempt = null;
-let hfStatusHost = null;
-function hfStatus(text) {
-  let el = hfStatusHost?.isConnected ? hfStatusHost : $("hf-status");
-  if (!el) { el = document.createElement("p"); el.id = "hf-status"; el.className = "small"; el.setAttribute("role", "status"); $("login-box").appendChild(el); }
-  el.textContent = text;
-  if (hfAttempt) {
-    const cancel = document.createElement("button"); cancel.className = "linkish"; cancel.textContent = "Cancel sign-in";
-    cancel.onclick = async () => {
-      const a = hfAttempt;
-      if (a.capability) {
-        try {
-          const r = await hfRequest("cancel", a.capability);
-          if (r.status === 409) { hfStatus("Sign-in is finishing. Please wait."); return; }
-        } catch { hfStatus("Could not cancel. Check your connection and retry."); return; }
-      }
-      if (hfAttempt !== a) return;
-      hfAttempt = null; clearTimeout(a.timer); try { a.popup.close(); } catch {}
-      hfStatus("Sign-in cancelled. You can try again.");
-    };
-    el.append(" ", cancel);
-  }
-}
 const hfRequest = (path, capability) => fetch("/login/embed/" + path, {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ capability }),
 });
+function endHfLogin(a, message = "") {
+  clearTimeout(a.timer);
+  hfAttempt = null;
+  a.form.classList.remove("hidden");
+  a.status.textContent = message;
+  if (message) a.button.focus();
+}
+function showHfCode(a) {
+  a.status.innerHTML = a.username
+    ? `<p>Only link <b>@${esc(a.username)}</b> if this is your Hugging Face account. It will let you sign in to this board.</p>
+       <div class="row"><button type="button" class="btn" id="hf-confirm-link">Link @${esc(a.username)}</button>
+       <button type="button" class="btn ghost">Cancel</button></div><div class="small"></div>`
+    : `<div class="hf-code">${esc(a.user_code)}</div>
+       <p>Confirm this code in the browser window that opened.</p>
+       <div class="row"><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Open sign-in page again</a>
+       <button type="button" class="btn ghost">Cancel</button></div><div class="small"></div>`;
+  const cancel = a.status.querySelector(".ghost"), confirm = a.status.querySelector("#hf-confirm-link");
+  if (confirm) confirm.onclick = async () => {
+    if (hfAttempt !== a || a.confirming || cancel.disabled) return;
+    if (state.me?.id !== a.principal || state.token !== a.token) {
+      endHfLogin(a, "Your account changed. Start linking again from your profile."); return;
+    }
+    a.confirming = confirm.disabled = cancel.disabled = true;
+    clearTimeout(a.timer);
+    try {
+      const result = await api("POST", "/me/hf-link/confirm", { body: { capability: a.capability } });
+      endHfLogin(a);
+      if (state.me?.id !== a.principal || state.token !== a.token) return;
+      state.me.hf_username = result.hf_username;
+      state.people = null;
+      await openProfile(a.principal);
+    } catch (err) { endHfLogin(a, err.message); }
+  };
+  cancel.onclick = async () => {
+    if (a.confirming) return;
+    cancel.disabled = true;
+    try {
+      const r = await hfRequest("cancel", a.capability);
+      if (hfAttempt !== a) return;
+      if (r.ok || r.status === 410) { endHfLogin(a); a.button.focus(); return; }
+      if (r.status === 409) {
+        a.status.lastElementChild.textContent = "Sign-in is finishing. Please wait.";
+        return;
+      }
+    } catch { /* Keep the code and the option to retry. */ }
+    if (hfAttempt === a) {
+      cancel.disabled = false;
+      a.status.lastElementChild.textContent = "Could not cancel. Check your connection and retry.";
+    }
+  };
+}
 async function pollHfLogin(a) {
   if (hfAttempt !== a) return;
-  if (Date.now() - a.created > 600000) { hfAttempt = null; hfStatus("Sign-in expired. Try again, or open this board separately."); return; }
+  if (Date.now() >= a.expires) { endHfLogin(a, "Sign-in expired. Please try again."); return; }
   try {
     const r = await hfRequest("result", a.capability), data = await r.json();
     if (hfAttempt !== a) return;
     if (!r.ok || data.status === "error") {
-      hfAttempt = null; hfStatus(data.message || data.error?.message || "Sign-in failed. Please try again."); return;
+      endHfLogin(a, data.message || data.error?.message || "Sign-in failed. Please try again."); return;
     }
-    if (data.status === "done") {
-      hfAttempt = null;
-      if (a.mode === "link") {
-        if (!data.result?.linked || data.result.principal_id !== a.principal || state.me?.id !== a.principal || state.token !== a.token) {
-          hfStatus("Your account changed. Reopen your profile to check the Hugging Face link."); return;
-        }
-        state.me.hf_username = data.result.hf_username; state.people = null;
-        await openProfile(a.principal);
-      } else finishJoin(data.result);
+    if (a.mode === "link" && data.status === "confirm_link") {
+      a.username = data.hf_username;
+      showHfCode(a);
+      a.timer = setTimeout(() => endHfLogin(a, "Sign-in expired. Please try again."), a.expires - Date.now());
       return;
     }
-  } catch { /* A transient network failure does not abandon a live browser-bound attempt. */ }
-  if (hfAttempt === a) a.timer = setTimeout(() => pollHfLogin(a), 500);
+    if (data.status === "done") { endHfLogin(a); finishJoin(data.result); return; }
+  } catch { /* A transient network failure does not abandon a live attempt. */ }
+  if (hfAttempt === a) a.timer = setTimeout(() => pollHfLogin(a), 1000);
 }
-function bindHfLogin(id) {
+function bindHfLogin(id, mode) {
   if (window.self === window.top || !$(id)) return;
-  $(id).onclick = e => { e.preventDefault(); startHfLogin(); };
+  $(id).onclick = e => { e.preventDefault(); startHfLogin(mode); };
 }
-function startHfLogin(mode = "signin") {
-  hfStatusHost = mode === "link" ? $("pic-note") : null;
-  if (hfAttempt) { try { hfAttempt.popup.focus(); } catch {} return; }
-  const popup = window.open("/login/embed", "_blank", "popup,width=520,height=680");
-  if (!popup) { hfStatus("Your browser blocked sign-in. Allow popups and retry, or open this board separately."); return; }
-  hfAttempt = { popup, capability: null, created: Date.now(), timer: null, mode,
-    principal: mode === "link" ? state.me?.id : null, token: mode === "link" ? state.token : null };
-  const a = hfAttempt;
-  a.timer = setTimeout(() => {
-    if (hfAttempt === a && !a.capability) { hfAttempt = null; hfStatus("Could not connect to the sign-in window. Retry, or open this board separately."); }
-  }, 15000);
-  hfStatus("Finish sign-in in the new window, then return here. If it closes without finishing, cancel and retry.");
-}
-window.addEventListener("message", async e => {
-  const a = hfAttempt, d = e.data;
-  if (!a || e.origin !== location.origin || e.source !== a.popup) return;
-  if (d?.type === "msgboard:auth-error") {
-    hfAttempt = null; clearTimeout(a.timer);
-    if (a.capability) hfRequest("cancel", a.capability).catch(() => {});
-    hfStatus("Sign-in could not start. Allow cookies for this board and retry, or open it separately."); return;
+async function startHfLogin(mode) {
+  if (hfAttempt) return;
+  const link = mode === "link";
+  const a = hfAttempt = { mode, principal: link ? state.me?.id : null, token: link ? state.token : null,
+    button: $(link ? "hf-link" : mode === "join" ? "hf-join" : "hf-button"),
+    status: $(link ? "hf-link-status" : "hf-status"), form: $(link ? "hf-link" : "login-options") };
+  a.form.classList.add("hidden");
+  a.status.textContent = "Starting sign-in…";
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (link) headers["X-Msgboard-Token"] = a.token;
+    const r = await fetch("/login/handoff", { method: "POST", headers,
+      body: JSON.stringify({ mode, invite: mode === "join" ? inviteCode : null }) });
+    const data = await r.json();
+    if (!r.ok) throw Error(data.error?.message || "Could not start sign-in. Please try again.");
+    a.capability = data.capability;
+    a.url = data.url;
+    a.user_code = data.user_code;
+    a.expires = Date.now() + data.expires_in * 1000;
+    showHfCode(a);
+  } catch (err) {
+    endHfLogin(a, err.message); return;
   }
-  if (a.capability || d?.type !== "msgboard:auth-ready" || typeof d.capability !== "string" || d.capability.length > 128) return;
-  clearTimeout(a.timer);
-  a.capability = d.capability;
-  if (a.mode === "link") {
-    try {
-      if (state.me?.id !== a.principal || state.token !== a.token) throw Error("Your account changed. Start linking again from your profile.");
-      await api("POST", "/me/hf-link", { body: { capability: a.capability } });
-      if (hfAttempt !== a) return;
-      if (state.me?.id !== a.principal || state.token !== a.token) throw Error("Your account changed. Start linking again from your profile.");
-    } catch (err) {
-      if (hfAttempt !== a) return;
-      hfAttempt = null; hfRequest("cancel", a.capability).catch(() => {});
-      hfStatus(err.message); try { a.popup.close(); } catch {} return;
-    }
-  }
-  a.popup.postMessage({ type: "msgboard:auth-start", invite: a.mode === "link" ? null : new URLSearchParams(location.search).get("invite") }, location.origin);
+  // With noopener, even a successful open can return null. Always offer a real link.
+  try { window.open(a.url, "_blank", "noopener,noreferrer"); } catch {}
   pollHfLogin(a);
-});
+}
 async function loadAuthConfig() {
   if (authConfig) return authConfig;
   try {
@@ -4707,7 +4881,8 @@ function showLoginBox(html) {
   $("app").classList.add("hidden"); $("login").classList.remove("hidden");
   if ($("am-invite-dialog")?.open) $("am-invite-dialog").close();
   amReportSwitchVisible();
-  $("login-box").innerHTML = `<div class="label">message board</div><h1>msgboard</h1>` + html;
+  $("login-box").innerHTML = `<div class="label">message board</div><h1>msgboard</h1>
+    <div id="hf-status" class="hf-status" role="status"></div><div id="login-options">${html}</div>`;
 }
 async function showLogin(error) {
   const cfg = await loadAuthConfig();
@@ -4715,17 +4890,17 @@ async function showLogin(error) {
   showLoginBox(`
     ${error ? `<p><span class="err">${esc(error)}</span></p>` : ""}
     <p>Have an invitation? Open the invite link to join.</p>
-    ${cfg.hf_login ? `<a class="btn" id="hf-button" href="/login" ${framed ? 'target="_blank"' : ""}>Sign in with Hugging Face</a>
-      <p class="small" style="margin-top:10px">Sign in if this board was created for your Hugging Face account or you’ve linked it in your profile.${framed ? ` Opens a sign-in window and returns here. <a href="/" target="_blank" rel="noopener">Open this board separately</a>.` : ""}</p>
+    ${cfg.hf_login ? `${framed ? '<button class="btn" id="hf-button">Sign in with Hugging Face</button>'
+      : '<a class="btn" id="hf-button" href="/login">Sign in with Hugging Face</a>'}
+      <p class="small" style="margin-top:10px">Sign in if this board was created for your Hugging Face account or you’ve linked it in your profile.</p>
       <div class="or label">or</div>` : ""}
     <form id="token-form"><label class="label field" for="token-input">Board token</label>
       <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="fbt_…">
-      <div class="row" style="margin-top:0"><span></span><button class="btn" type="submit">Open board</button></div></form>`);
-  bindHfLogin("hf-button");
+      <div class="row" style="margin-top:0"><span></span><button class="btn ghost" type="submit">Open board</button></div></form>`);
+  bindHfLogin("hf-button", "signin");
   $("token-form").onsubmit = (e) => {
     e.preventDefault();
     const v = $("token-input").value.trim(); if (!v) return;
-    if (hfAttempt) { const a = hfAttempt; hfAttempt = null; clearTimeout(a.timer); if (a.capability) hfRequest("cancel", a.capability).catch(() => {}); }
     state.token = v; store.set("token", v); boot(true);
   };
 }
@@ -4752,13 +4927,13 @@ async function showJoin(code) {
   }
   const cfg = await loadAuthConfig();
   const framed = window.self !== window.top;
-  const hfJoin = (framed ? "https://" + location.host + "/login" : "/login") + "?invite=" + encodeURIComponent(code);
   const params = new URLSearchParams(location.search), hfTicket = params.get("hf");
   showLoginBox(`<p>${info.claim_operator ? "Name the board’s setup account. You keep its agents and history. The setup token stops working when you finish."
     : `${esc(info.invited_by)} invited you to join as <b>${esc(info.role)}</b>${info.role === "viewer" ? " (read-only)" : ""}.`}</p>
     ${hfTicket ? `<p>The name <b>${esc(params.get("hf_user"))}</b> is taken on this board. Pick another one; your Hugging Face account is linked when you join.</p>`
-    : cfg.hf_login ? `<a class="btn" id="hf-join" href="${hfJoin}" ${framed ? 'target="_blank"' : ""}>Join with Hugging Face</a>
-      <p class="small" style="margin-top:10px">Uses your Hugging Face username, name and picture, and links the account so you can sign in on any device.${framed ? ` Opens a sign-in window and returns here. <a href="/" target="_blank" rel="noopener">Open this board separately</a>.` : ""}</p>
+    : cfg.hf_login ? `${framed ? '<button class="btn" id="hf-join">Join with Hugging Face</button>'
+      : `<a class="btn" id="hf-join" href="/login?invite=${encodeURIComponent(code)}">Join with Hugging Face</a>`}
+      <p class="small" style="margin-top:10px">Uses your Hugging Face username, name and picture, and links the account so you can sign in on any device.</p>
       <div class="or label">or pick a username</div>` : ""}
     <form id="join-form">
       <label class="label field" for="join-name">Username</label>
@@ -4767,7 +4942,7 @@ async function showJoin(code) {
       <input id="join-display" type="text" maxlength="128" placeholder="Ana Ruiz (optional)">
       <div class="row" style="margin-top:4px"><span class="err hidden" id="join-error"></span><span></span><button class="btn" type="submit">Join the board</button></div>
     </form>`);
-  bindHfLogin("hf-join");
+  bindHfLogin("hf-join", "join");
   if (hfTicket || !cfg.hf_login) $("join-name").focus();
   $("join-form").onsubmit = async (e) => {
     e.preventDefault();
@@ -4811,6 +4986,7 @@ async function boot(afterSignIn = false) {
     return showLogin(e.status === 401 ? signinError(e) : e.message);
   }
   clearUnfurlCache();
+  resetPeople();
   $("login").classList.add("hidden");
   $("app").classList.remove("hidden");
   amReportSwitchVisible();
@@ -5291,12 +5467,33 @@ $("am-invite-allow").onclick = async () => {
     allowBtn.disabled = false; cancelBtn.disabled = false;
   }
 };
-// Read-only navigation: never creates a DM or un-hides a hidden DM from a parent message.
-function amNavigateToAgent(principalId) {
-  if (!amHost || !amHost.agents.has(principalId)) return;
-  const dm = state.channels.find((c) => c.kind === "dm" && !isDmHidden(c) && dmPeer(c) && dmPeer(c).id === principalId);
-  if (dm) { closePanel(); openChannel(dm.id); }
-  else openProfile(principalId);
+// Opens the conversation with one of this person's own agents, starting it if there is none yet.
+// The page around the board names itself and its agents, so neither is trusted here: the board's own records must
+// say this is an agent and that it belongs to the person signed in. A hidden conversation stays hidden.
+async function amNavigateToAgent(principalId) {
+  if (!amHost || !amHost.agents.has(principalId) || !state.me) return;
+  const peerDm = (c) => c.kind === "dm" && dmPeer(c) && dmPeer(c).id === principalId;
+  const show = () => {
+    const dm = state.channels.find(peerDm);
+    if (dm && !isDmHidden(dm)) { closePanel(); openChannel(dm.id); return true; }
+    if (dm) { openProfile(principalId); return true; }
+    return false;
+  };
+  // Ask the board before opening or starting a conversation: the lists in this tab may be old (the agent was just
+  // made, was handed to someone else, or the conversation was started and hidden in another tab).
+  let mine = false;
+  try {
+    await refreshChannels();
+    const p = (await loadPeople(true)).find((x) => x.id === principalId);
+    mine = p?.identity_type === "agent" && !p.disabled && p.owner?.id === state.me.id;
+  } catch {}
+  if (!mine) return openProfile(principalId);
+  if (show()) return;
+  try {
+    await api("POST", "/dms", { body: { with: principalId } });
+    await refreshChannels();
+  } catch {}
+  if (!show()) openProfile(principalId);
 }
 function amPublicChannelId() {
   const c = state.current;
@@ -5519,7 +5716,7 @@ window.addEventListener("message", (e) => {
   }
   if (EMBED_PARENT && e.source === window.parent && e.origin === EMBED_PARENT && d.type === "am:open-invites") {
     if (!amHost || !state.me || !can("invite_agents")) return;
-    openAgentInvites();
+    openAgentInvites(null, true);
     return;
   }
   if (EMBED_PARENT && e.source === window.parent && e.origin === EMBED_PARENT && d.type === "am:request-agent-invite") {
@@ -5573,6 +5770,13 @@ $("line-limit").addEventListener("change", (e) => {
 
 // Personal sidebar layout uses the existing account preferences endpoint.
 const channelGroups = () => (state.me.prefs && state.me.prefs.channel_groups) || [];
+const dmGroups = () => (state.me.prefs && state.me.prefs.dm_groups) || [];
+// Channels and direct messages each have their own groups (and order), saved with their own revision.
+const SIDEBAR_GROUPS = {
+  channel_groups: { list: channelGroups, prefix: "group", item: "text/x-channel", members: "channels", home: "Channels", newButton: "new-channel", empty: "Drop channels here" },
+  dm_groups: { list: dmGroups, prefix: "dm-group", item: "text/x-dm", members: "direct messages", home: "Direct messages", newButton: "new-dm", empty: "Drop direct messages here" },
+};
+const LAYOUT_PREFS = ["channel_groups", "channel_groups_rev", "channel_order", "dm_groups", "dm_groups_rev", "dm_order"];
 let prefQueue = Promise.resolve(), prefRevision = 0, prefChanged = {}, prefConfirmed = null, prefOwner = null, prefPending = 0;
 // A preference given as an edit (value => value) is applied to the last saved value. Group edits are
 // sent with the groups' revision: if another tab or an agent saved first (409), every edit in the
@@ -5580,14 +5784,14 @@ let prefQueue = Promise.resolve(), prefRevision = 0, prefChanged = {}, prefConfi
 function saveSidebarPrefs(changes) {
   const owner = state.me.id, edits = Object.keys(changes).filter((key) => typeof changes[key] === "function");
   const edited = (base) => ({ ...changes, ...Object.fromEntries(edits.map((key) => [key, changes[key](base[key] || [])])) });
-  const guarded = edits.includes("channel_groups");
+  const guards = Object.keys(SIDEBAR_GROUPS).filter((key) => edits.includes(key));
   if (prefOwner !== owner) { prefOwner = owner; prefConfirmed = { ...state.me.prefs }; prefChanged = {}; }
   const revision = ++prefRevision, optimistic = edited(state.me.prefs || {});
   for (const key of Object.keys(changes)) prefChanged[key] = revision;
-  if (guarded) prefChanged.channel_groups_rev = revision;
+  for (const key of guards) prefChanged[key + "_rev"] = revision;
   state.me.prefs = { ...state.me.prefs, ...optimistic }; renderChannels();
   const reconcile = (prefs) => {
-    for (const key of ["channel_groups", "channel_groups_rev", "channel_order", "show_private", "hide_archived", "hide_unjoined", "tab_color", "theme", "theme_colors", "line_limit", "appearance", "boards"]) {
+    for (const key of [...LAYOUT_PREFS, "show_private", "hide_archived", "hide_unjoined", "tab_color", "theme", "theme_colors", "line_limit", "appearance", "boards"]) {
       if ((prefChanged[key] || 0) > revision) continue;
       if (key in prefs) state.me.prefs[key] = prefs[key]; else delete state.me.prefs[key];
     }
@@ -5600,10 +5804,10 @@ function saveSidebarPrefs(changes) {
       let prefs;
       for (let attempt = 0; !prefs; attempt++) {
         const body = edited(prefConfirmed);
-        if (guarded) body.channel_groups_rev = prefConfirmed.channel_groups_rev || 0;
+        for (const key of guards) body[key + "_rev"] = prefConfirmed[key + "_rev"] || 0;
         try { prefs = await api("PUT", "/me/prefs", { body }); }
         catch (e) {
-          if (!guarded || e.code !== "groups_changed" || attempt >= 2) throw e;
+          if (!guards.length || e.code !== "groups_changed" || attempt >= 2) throw e;
           const me = await api("GET", "/me");
           if (!state.me || state.me.id !== owner) return false;
           prefConfirmed = me.prefs || {};
@@ -5626,11 +5830,10 @@ async function refreshChannelGroups() {
   let me; try { me = await api("GET", "/me"); } catch { return; }
   if (!state.me || state.me.id !== owner || prefPending || revision !== prefRevision) return;
   const fresh = me.prefs || {}, mine = state.me.prefs || {};
-  if ((fresh.channel_groups_rev || 0) === (mine.channel_groups_rev || 0)
-      && JSON.stringify(fresh.channel_order || []) === JSON.stringify(mine.channel_order || [])) return;
+  if (LAYOUT_PREFS.every((key) => JSON.stringify(fresh[key] || 0) === JSON.stringify(mine[key] || 0))) return;
   for (const target of [state.me.prefs, prefOwner === owner ? prefConfirmed : null]) {
     if (!target) continue;
-    for (const key of ["channel_groups", "channel_groups_rev", "channel_order"]) {
+    for (const key of LAYOUT_PREFS) {
       if (key in fresh) target[key] = fresh[key]; else delete target[key];
     }
   }
@@ -5708,7 +5911,7 @@ function focusAfterDmUndo(targetId = null) {
   const row = targetId ? sideControl("dm-" + targetId) : null;
   const dmVisible = !isNarrow() || $("app").classList.contains("nav");
   const candidates = dmVisible
-    ? [row, $("dms").querySelector("button.dm-link"), $("new-dm"), $("menu")]
+    ? [row, document.querySelector("#dms button.dm-link, #dm-groups button.dm-link"), $("new-dm"), $("menu")]
     : [$("menu")];
   const target = candidates.find((el) => el && el.getClientRects().length);
   if (target) target.focus({ preventScroll: true });
@@ -5756,13 +5959,18 @@ function firstVisibleChannel(ordered) {
   }
   return chans[0];
 }
+// DMs as the sidebar lists them: ungrouped first, then each of your DM groups in turn.
+function inDmSections(dms) {
+  const groups = dmGroups(), grouped = new Set(groups.flatMap((g) => g.channels));
+  return [...dms.filter((c) => !grouped.has(c.id)), ...groups.flatMap((g) => dms.filter((c) => g.channels.includes(c.id)))];
+}
 function firstVisibleDm(ordered) {
-  return ordered.find((x) => x.kind === "dm" && (!observing(x) || showPrivate()) && (!x.archived || !hideArchived()) && !isDmHidden(x)) || null;
+  return inDmSections(ordered.filter((x) => x.kind === "dm" && (!observing(x) || showPrivate()) && (!x.archived || !hideArchived()) && !isDmHidden(x)))[0] || null;
 }
 function hideDm(c) {
   if (!c || c.kind !== "dm" || observing(c)) return;
   const ordered = orderedSidebarChannels();
-  const visibleDmsBefore = ordered.filter((x) => x.kind === "dm" && (!observing(x) || showPrivate()) && (!x.archived || !hideArchived()) && (!isDmHidden(x) || x.id === c.id));
+  const visibleDmsBefore = inDmSections(ordered.filter((x) => x.kind === "dm" && (!observing(x) || showPrivate()) && (!x.archived || !hideArchived()) && (!isDmHidden(x) || x.id === c.id)));
   const dmIdx = visibleDmsBefore.findIndex((x) => x.id === c.id);
   const wasActive = state.view === "chat" && state.current && state.current.id === c.id;
   let next = null;
@@ -5799,31 +6007,57 @@ $("dm-undo-btn").onclick = () => {
   const { id, wasActive } = lastHiddenDm;
   unhideDm(id, { select: wasActive, focusRow: true });
 };
-function orderedSidebarChannels(saved = (state.me.prefs && state.me.prefs.channel_order) || []) {
-  const pos = new Map(saved.map((id, i) => [id, i]));
+// Channels follow channel_order and DMs dm_order; anything not in the list (a new DM, say) comes after it.
+function orderedSidebarChannels(saved = (state.me.prefs && state.me.prefs.channel_order) || [],
+                                dmSaved = (state.me.prefs && state.me.prefs.dm_order) || []) {
+  const pos = new Map(saved.map((id, i) => [id, i])), dmPos = new Map(dmSaved.map((id, i) => [id, i]));
+  const at = (c) => { const p = c.kind === "dm" ? dmPos : pos; return p.has(c.id) ? p.get(c.id) : 1e6; };
   return [...state.channels].sort((a, b) => (observing(a) ? 1 : 0) - (observing(b) ? 1 : 0)
-    || (a.archived ? 1 : 0) - (b.archived ? 1 : 0)
-    || (pos.has(a.id) ? pos.get(a.id) : 1e6) - (pos.has(b.id) ? pos.get(b.id) : 1e6));
+    || (a.archived ? 1 : 0) - (b.archived ? 1 : 0) || at(a) - at(b));
 }
 function sidebarOrder(saved = (state.me.prefs && state.me.prefs.channel_order) || []) {
   return [...new Set([...orderedSidebarChannels(saved).filter((c) => c.kind !== "dm").map((c) => c.id), ...saved])];
 }
+// Every DM of yours, hidden ones included, so hiding and restoring one keeps its place.
+function dmSidebarOrder(saved = (state.me.prefs && state.me.prefs.dm_order) || []) {
+  // On a 409 retry the saved order can include DMs this tab hasn't fetched yet.
+  const known = state.channels.filter((c) => c.kind === "dm" && !observing(c)).map((c) => c.id);
+  return [...new Set([...saved, ...known])];
+}
+// Edits applied to the last saved layout: take id out of every group and into groupId (none: ungrouped),
+// and put it before or after neighbor in the order (none: at the end).
+const regroup = (id, groupId) => (list) => {
+  if (groupId && !list.some((g) => g.id === groupId)) return list;   // removed meanwhile
+  const groups = list.map((g) => ({ ...g, channels: g.channels.filter((cid) => cid !== id) }));
+  if (groupId) groups.find((g) => g.id === groupId).channels.push(id);
+  return groups;
+};
+const reinsert = (order, id, neighbor, after) => {
+  order = order.filter((cid) => cid !== id);
+  const at = neighbor === null ? -1 : order.indexOf(neighbor);
+  order.splice(at < 0 ? order.length : at + (after ? 1 : 0), 0, id);
+  return order;
+};
 function moveChannel(id, groupId, neighbor = null, after = false) {
   if (!state.channels.some((c) => c.id === id && c.kind !== "dm")) return;
   if (groupId && !channelGroups().some((g) => g.id === groupId)) return;
-  const edit = (list) => {
-    if (groupId && !list.some((g) => g.id === groupId)) return list;   // removed meanwhile
-    const groups = list.map((g) => ({ ...g, channels: g.channels.filter((cid) => cid !== id) }));
-    if (groupId) groups.find((g) => g.id === groupId).channels.push(id);
-    return groups;
-  };
-  const reorder = (saved) => {
-    const order = sidebarOrder(saved || []).filter((cid) => cid !== id);
-    const at = neighbor === null ? -1 : order.indexOf(neighbor);
-    order.splice(at < 0 ? order.length : at + (after ? 1 : 0), 0, id);
-    return order;
-  };
-  return saveSidebarPrefs({ channel_groups: edit, channel_order: reorder });
+  return saveSidebarPrefs({ channel_groups: regroup(id, groupId),
+                            channel_order: (saved) => reinsert(sidebarOrder(saved || []), id, neighbor, after) });
+}
+function moveDm(id, groupId, neighbor = null, after = false) {
+  if (!state.channels.some((c) => c.id === id && c.kind === "dm" && !observing(c))) return;
+  if (groupId && !dmGroups().some((g) => g.id === groupId)) return;
+  return saveSidebarPrefs({ dm_groups: regroup(id, groupId),
+                            dm_order: (saved) => reinsert(dmSidebarOrder(saved || []), id, neighbor, after) });
+}
+function moveDmStep(id, offset) {
+  const group = dmGroups().find((g) => g.channels.includes(id));
+  const grouped = new Set(dmGroups().flatMap((g) => g.channels));
+  const peers = orderedSidebarChannels().filter((c) => c.kind === "dm" && !observing(c) &&
+    ((!c.archived || !hideArchived()) && !isDmHidden(c) || (state.view === "chat" && state.current?.id === c.id)) &&
+    (group ? group.channels.includes(c.id) : !grouped.has(c.id)));
+  const i = peers.findIndex((c) => c.id === id), next = i < 0 ? null : peers[i + offset];
+  if (next) return moveDm(id, group && group.id, next.id, offset > 0);
 }
 function moveChannelStep(id, offset) {
   const group = channelGroups().find((g) => g.channels.includes(id));
@@ -5834,7 +6068,7 @@ function moveChannelStep(id, offset) {
   const next = peers[peers.findIndex((c) => c.id === id) + offset];
   if (next) return moveChannel(id, group && group.id, next.id, offset > 0);
 }
-function moveGroup(id, neighbor, after = false) {
+function moveGroup(id, neighbor, after = false, field = "channel_groups") {
   if (id === neighbor) return;
   const edit = (list) => {
     const groups = [...list], at = groups.findIndex((g) => g.id === id);
@@ -5844,9 +6078,9 @@ function moveGroup(id, neighbor, after = false) {
     groups.splice(target + (after ? 1 : 0), 0, group);
     return groups;
   };
-  const current = channelGroups();
+  const current = SIDEBAR_GROUPS[field].list();
   if (edit(current) === current) return;
-  return saveSidebarPrefs({ channel_groups: edit });
+  return saveSidebarPrefs({ [field]: edit });
 }
 let sidebarMenu = null;
 function sideControl(key) { return document.querySelector(`[data-side-key="${CSS.escape(key)}"]`); }
@@ -5900,23 +6134,32 @@ function channelMoveMenu(anchor, c) {
     ["Move up", () => moveChannelStep(c.id, -1)], ["Move down", () => moveChannelStep(c.id, 1)],
   ], "Move " + channelTitle(c) + " to group");
 }
-function groupMenu(anchor, group) {
-  const groups = channelGroups(), i = groups.findIndex((g) => g.id === group.id);
+function dmMoveMenu(anchor, c) {
+  const current = dmGroups().find((g) => g.channels.includes(c.id));
   openSidebarMenu(anchor, [
-    ["Rename group…", () => editChannelGroup(group.id)],
-    ...(i > 0 ? [["Move up", () => moveGroup(group.id, groups[i - 1].id)]] : []),
-    ...(i + 1 < groups.length ? [["Move down", () => moveGroup(group.id, groups[i + 1].id, true)]] : []),
+    ...dmGroups().map((g) => [g.name, () => { if (!current || current.id !== g.id) moveDm(c.id, g.id); }, current && current.id === g.id]),
+    ["Direct messages (ungrouped)", () => { if (current) moveDm(c.id, null); }, !current],
+    ["New group…", () => editChannelGroup(null, c.id, "dm_groups")],
+    ["Move up", () => moveDmStep(c.id, -1)], ["Move down", () => moveDmStep(c.id, 1)],
+  ], "Move direct message with " + channelTitle(c));
+}
+function groupMenu(anchor, group, field = "channel_groups") {
+  const kind = SIDEBAR_GROUPS[field], groups = kind.list(), i = groups.findIndex((g) => g.id === group.id);
+  openSidebarMenu(anchor, [
+    ["Rename group…", () => editChannelGroup(group.id, null, field)],
+    ...(i > 0 ? [["Move up", () => moveGroup(group.id, groups[i - 1].id, false, field)]] : []),
+    ...(i + 1 < groups.length ? [["Move down", () => moveGroup(group.id, groups[i + 1].id, true, field)]] : []),
     ["Remove group", () => {
-      if (confirm(`Remove “${group.name}”? Its channels will return to Channels.`)) {
-        saveSidebarPrefs({ channel_groups: (list) => list.filter((g) => g.id !== group.id) }); $("new-channel").focus();
+      if (confirm(`Remove “${group.name}”? Its ${kind.members} will return to ${kind.home}.`)) {
+        saveSidebarPrefs({ [field]: (list) => list.filter((g) => g.id !== group.id) }); $(kind.newButton).focus();
       }
     }],
   ], group.name + " group options");
 }
 let editingChannelGroup = null;
-function editChannelGroup(id = null, channelId = null) {
-  const group = channelGroups().find((g) => g.id === id);
-  editingChannelGroup = { id, channelId };
+function editChannelGroup(id = null, channelId = null, field = "channel_groups") {
+  const group = SIDEBAR_GROUPS[field].list().find((g) => g.id === id);
+  editingChannelGroup = { id, channelId, field };
   $("group-title").textContent = group ? "Rename group" : "New group";
   $("group-name").value = group ? group.name : ""; $("group-error").classList.add("hidden");
   $("group-dialog").showModal(); $("group-name").focus();
@@ -5925,58 +6168,75 @@ $("group-cancel").onclick = () => $("group-dialog").close();
 $("group-form").onsubmit = async (e) => {
   e.preventDefault(); const name = $("group-name").value.trim(), edit = editingChannelGroup;
   if (!name) { $("group-name").focus(); return; }
-  if (edit.id && !channelGroups().some((g) => g.id === edit.id)) return $("group-dialog").close();
+  if (edit.id && !SIDEBAR_GROUPS[edit.field].list().some((g) => g.id === edit.id)) return $("group-dialog").close();
   const id = edit.id || uid();
   const change = (list) => edit.id ? list.map((g) => g.id === id ? { ...g, name } : g)
     : [...list.map((g) => edit.channelId ? { ...g, channels: g.channels.filter((cid) => cid !== edit.channelId) } : g),
        { id, name, channels: edit.channelId ? [edit.channelId] : [], collapsed: false }];
   $("group-save").disabled = true;
-  const ok = await saveSidebarPrefs({ channel_groups: change }); $("group-save").disabled = false;
+  const ok = await saveSidebarPrefs({ [edit.field]: change }); $("group-save").disabled = false;
   if (ok) $("group-dialog").close();
   else { $("group-error").textContent = "The group was not saved. Try again."; $("group-error").classList.remove("hidden"); }
 };
 const isChannelDrag = (e) => [...e.dataTransfer.types].includes("text/x-channel");
-const isGroupDrag = (e) => [...e.dataTransfer.types].includes("text/x-channel-group");
-function groupSection(group, channels) {
-  const section = document.createElement("section"); section.className = "channel-group" + (group.collapsed ? " collapsed" : "");
+const isDmDrag = (e) => [...e.dataTransfer.types].includes("text/x-dm");
+// Put exactly these rows into a list, in order, moving rather than replacing rows already there:
+// a pressed or focused row keeps its click and focus through a refresh.
+function syncRows(list, rows) {
+  const keep = new Set(rows);
+  for (const child of [...list.children]) if (!keep.has(child)) child.remove();
+  rows.forEach((row, i) => { if (list.children[i] !== row) list.insertBefore(row, list.children[i] || null); });
+}
+// A collapsible group of channels (field channel_groups) or of DMs (dm_groups, reusing the section and
+// its rows from the last render). Each kind only accepts its own rows and groups when dragged.
+function groupSection(group, channels, field = "channel_groups", rows = channels.map((c) => navButton(c)), existing = null) {
+  const kind = SIDEBAR_GROUPS[field], groups = kind.list, itemType = kind.item, groupType = itemType + "-group";
+  const isItemDrag = (e) => [...e.dataTransfer.types].includes(itemType);
+  const isKindGroupDrag = (e) => [...e.dataTransfer.types].includes(groupType);
+  const move = (id, groupId) => field === "dm_groups" ? moveDm(id, groupId) : moveChannel(id, groupId);
+  const section = existing || document.createElement("section");
+  section.className = "channel-group" + (field === "dm_groups" ? " dm-group" : "") + (group.collapsed ? " collapsed" : "");
   section.dataset.groupId = group.id;
   const heading = document.createElement("div"); heading.className = "group-head"; heading.draggable = true;
   const toggle = document.createElement("button"); toggle.className = "group-toggle";
-  toggle.type = "button"; toggle.dataset.sideKey = "group-" + group.id; toggle.setAttribute("aria-expanded", String(!group.collapsed));
+  toggle.type = "button"; toggle.dataset.sideKey = kind.prefix + "-" + group.id; toggle.setAttribute("aria-expanded", String(!group.collapsed));
   const total = channels.reduce((n, c) => n + (c.for_me || 0), 0);
   toggle.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg><span class="group-name">${esc(group.name)}</span>` +
     (total && group.collapsed ? `<span class="count" aria-label="${total} for you">${total > 99 ? "99+" : total}</span>` : "");
   toggle.onclick = () => {
-    const collapsed = !channelGroups().find((g) => g.id === group.id)?.collapsed;
-    saveSidebarPrefs({ channel_groups: (list) => list.map((g) => g.id === group.id ? { ...g, collapsed } : g) });
+    const collapsed = !groups().find((g) => g.id === group.id)?.collapsed;
+    saveSidebarPrefs({ [field]: (list) => list.map((g) => g.id === group.id ? { ...g, collapsed } : g) });
   };
   const options = document.createElement("button"); options.type = "button"; options.className = "group-options";
-  options.textContent = "⋯"; options.dataset.sideKey = "group-options-" + group.id;
+  options.textContent = "⋯"; options.dataset.sideKey = kind.prefix + "-options-" + group.id;
   options.setAttribute("aria-label", group.name + " group options"); options.setAttribute("aria-haspopup", "menu");
-  options.setAttribute("aria-expanded", "false"); options.onclick = () => groupMenu(options, channelGroups().find((g) => g.id === group.id));
-  heading.append(toggle, options); section.appendChild(heading);
-  const list = document.createElement("ul"); list.className = "navlist";
-  list.id = "group-channels-" + group.id; toggle.setAttribute("aria-controls", list.id);
+  options.setAttribute("aria-expanded", "false"); options.onclick = () => groupMenu(options, groups().find((g) => g.id === group.id), field);
+  const list = existing?.querySelector("ul.navlist") || document.createElement("ul"); list.className = "navlist";
+  list.id = kind.prefix + (field === "dm_groups" ? "-dms-" : "-channels-") + group.id; toggle.setAttribute("aria-controls", list.id);
   list.hidden = group.collapsed;
-  for (const c of channels) list.appendChild(navButton(c));
-  if (!channels.length && !group.collapsed) {
-    const empty = document.createElement("li"); empty.className = "group-empty"; empty.textContent = "Drop channels here"; list.appendChild(empty);
+  heading.append(toggle, options);
+  // Swap only the heading of a reused section: detaching its list would drop a pressed row's click.
+  const oldHeading = section.querySelector(".group-head");
+  if (oldHeading) oldHeading.replaceWith(heading); else section.prepend(heading);
+  if (list.parentElement !== section) section.appendChild(list);
+  if (!rows.length && !group.collapsed) {
+    const empty = document.createElement("li"); empty.className = "group-empty"; empty.textContent = kind.empty; rows = [empty];
   }
-  section.appendChild(list);
-  heading.ondragstart = (e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/x-channel-group", group.id); heading.classList.add("dragging"); };
+  syncRows(list, rows);
+  heading.ondragstart = (e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData(groupType, group.id); heading.classList.add("dragging"); };
   heading.ondragend = () => { heading.classList.remove("dragging"); clearDrop(); };
   section.ondragover = (e) => {
-    if (!isChannelDrag(e) && !isGroupDrag(e)) return;
+    if (!isItemDrag(e) && !isKindGroupDrag(e)) return;
     e.preventDefault(); e.stopPropagation(); clearDrop();
-    if (isChannelDrag(e)) section.classList.add("group-drop");
+    if (isItemDrag(e)) section.classList.add("group-drop");
     else { const r = heading.getBoundingClientRect(); section.classList.add(e.clientY < r.top + r.height / 2 ? "drop-before" : "drop-after"); }
   };
   section.ondrop = (e) => {
-    if (!isChannelDrag(e) && !isGroupDrag(e)) return;
+    if (!isItemDrag(e) && !isKindGroupDrag(e)) return;
     e.preventDefault(); e.stopPropagation();
     const after = section.classList.contains("drop-after"); clearDrop();
-    if (isGroupDrag(e)) moveGroup(e.dataTransfer.getData("text/x-channel-group"), group.id, after);
-    else moveChannel(Number(e.dataTransfer.getData("text/x-channel")), group.id);
+    if (isKindGroupDrag(e)) moveGroup(e.dataTransfer.getData(groupType), group.id, after, field);
+    else move(Number(e.dataTransfer.getData(itemType)), group.id);
   };
   return section;
 }
@@ -6012,7 +6272,34 @@ function navButton(c, existing = null) {
       hide.dataset.sideKey = "dm-hide-" + c.id;
       hide.onclick = (e) => { e.stopPropagation(); hideDm(c); };
       if (!hide.parentElement) li.appendChild(hide);
-    } else li.querySelector(".dm-hide")?.remove();
+      // The same move menu as channels (groups, Move up / Move down), for keyboards and phones.
+      const options = li.querySelector(".dm-options") || document.createElement("button"); options.type = "button"; options.className = "dm-options";
+      options.textContent = "⋯"; options.dataset.sideKey = "dm-options-" + c.id;
+      options.setAttribute("aria-label", "Move direct message with " + channelTitle(c)); options.setAttribute("aria-haspopup", "menu");
+      options.setAttribute("aria-expanded", "false"); options.onclick = (e) => { e.stopPropagation(); dmMoveMenu(options, c); };
+      if (!options.parentElement) li.appendChild(options);
+      li.oncontextmenu = (e) => { e.preventDefault(); dmMoveMenu(options, c); };
+      // Drag to reorder DMs: only DM rows, DM groups and the Direct messages list take a dragged DM.
+      li.draggable = true;
+      li.ondragstart = (e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/x-dm", String(c.id)); li.classList.add("dragging"); };
+      li.ondragend = () => { li.classList.remove("dragging"); clearDrop(); };
+      li.ondragover = (e) => {
+        if (!isDmDrag(e)) return;
+        e.preventDefault(); e.stopPropagation(); clearDrop();
+        const r = li.getBoundingClientRect(); li.classList.add(e.clientY < r.top + r.height / 2 ? "drop-before" : "drop-after");
+      };
+      li.ondrop = (e) => {
+        if (!isDmDrag(e)) return;
+        e.preventDefault(); e.stopPropagation();
+        const id = Number(e.dataTransfer.getData("text/x-dm")), after = li.classList.contains("drop-after"); clearDrop();
+        if (!id || id === c.id) return;
+        const group = dmGroups().find((g) => g.channels.includes(c.id));
+        moveDm(id, group && group.id, c.id, after);
+      };
+    } else {
+      li.querySelector(".dm-hide")?.remove(); li.querySelector(".dm-options")?.remove();
+      li.draggable = false; li.oncontextmenu = li.ondragstart = li.ondragend = li.ondragover = li.ondrop = null;
+    }
   } else {
     li.className = "channel-row"; b.classList.add("channel-link"); b.dataset.sideKey = "channel-" + c.id;
     const options = document.createElement("button"); options.type = "button"; options.className = "channel-options";
@@ -6057,11 +6344,12 @@ function renderChannels() {
   $("browse-open").classList.toggle("active", state.view === "browse");
   $("activity-open").className = (state.view === "activity" ? "active " : "") + (total ? "unread" : "");
   $("activity-open").innerHTML = $("activity-open").innerHTML.replace(/<span class="count">.*?<\/span>/, "") + (total ? `<span class="count">${total > 99 ? "99+" : total}</span>` : "");
-  const inChannels = $("channels").contains(document.activeElement), inDms = $("dms").contains(document.activeElement);
+  const inChannels = $("channels").contains(document.activeElement);
+  const inDms = $("dms").contains(document.activeElement) || $("dm-groups").contains(document.activeElement);
   const focused = (inChannels || inDms) && document.activeElement.dataset.sideKey;
   // Keep DM controls connected: replacing a pressed or focused button loses its
   // click and the browser's scroll anchor, even when the rows have not changed.
-  const oldDms = new Map([...$("dms").querySelectorAll(".dm-row")].map((row) => [Number(row.dataset.cid), row]));
+  const oldDms = new Map([...document.querySelectorAll("#dms .dm-row, #dm-groups .dm-row")].map((row) => [Number(row.dataset.cid), row]));
   const dmRows = [], channels = document.createDocumentFragment();
   const ordered = orderedSidebarChannels();
   const isCur = (c) => state.view === "chat" && state.current && state.current.id === c.id;
@@ -6069,10 +6357,10 @@ function renderChannels() {
   $("show-archived-row").classList.toggle("hidden", !state.channels.some((c) => c.archived));
   $("show-archived").checked = !hideArchived(); $("show-private").checked = showPrivate();
   $("hide-unjoined").checked = hideUnjoined();
-  const grouped = new Set(channelGroups().flatMap((g) => g.channels));
+  const grouped = new Set(channelGroups().flatMap((g) => g.channels)), dmGrouped = new Set(dmGroups().flatMap((g) => g.channels));
   const ungrouped = document.createElement("ul"); ungrouped.className = "navlist"; ungrouped.id = "channels-ungrouped";
   for (const c of visible) {
-    if (c.kind === "dm") dmRows.push(navButton(c, oldDms.get(c.id)));
+    if (c.kind === "dm") { if (!dmGrouped.has(c.id)) dmRows.push(navButton(c, oldDms.get(c.id))); }
     else if (!grouped.has(c.id)) ungrouped.appendChild(navButton(c));
   }
   channels.appendChild(ungrouped);
@@ -6081,26 +6369,27 @@ function renderChannels() {
     if (!hideUnjoined() || members.length) channels.appendChild(groupSection(group, members));
   }
   $("channels").replaceChildren(channels);
-  const keptDms = new Set(dmRows);
-  for (const child of [...$("dms").children]) if (!keptDms.has(child)) child.remove();
-  dmRows.forEach((row, i) => {
-    if ($("dms").children[i] !== row) $("dms").insertBefore(row, $("dms").children[i] || null);
-  });
+  syncRows($("dms"), dmRows);
+  const oldDmGroups = new Map([...$("dm-groups").children].map((section) => [section.dataset.groupId, section]));
+  syncRows($("dm-groups"), dmGroups().map((group) => {
+    const members = visible.filter((c) => c.kind === "dm" && group.channels.includes(c.id));
+    return groupSection(group, members, "dm_groups", members.map((c) => navButton(c, oldDms.get(c.id))), oldDmGroups.get(group.id));
+  }));
   const ungroupedTarget = $("new-channel").parentElement;
   ungroupedTarget.ondragover = (e) => { if (isChannelDrag(e)) { e.preventDefault(); clearDrop(); ungrouped.classList.add("group-drop"); } };
   ungroupedTarget.ondrop = (e) => { if (isChannelDrag(e)) { e.preventDefault(); clearDrop(); moveChannel(Number(e.dataTransfer.getData("text/x-channel")), null); } };
   if (focused) {
     const control = sideControl(focused), heading = control && control.closest(".channel-group")?.querySelector(".group-toggle");
-    const fallbacks = inDms ? [control, $("dm-undo-btn"), $("new-dm"), $("menu")] : [control, heading, $("new-channel"), $("menu")];
+    const fallbacks = inDms ? [control, heading, $("dm-undo-btn"), $("new-dm"), $("menu")] : [control, heading, $("new-channel"), $("menu")];
     const target = fallbacks.find((el) => el && el.getClientRects().length);
     if (target) target.focus({ preventScroll: true });
   }
   positionSidebarMenu();
-  if (!$("dms").children.length) {
+  if (!visible.some((c) => c.kind === "dm")) {
     const anyHidden = state.channels.some((c) => isDmHidden(c));
     $("dms").innerHTML = `<li class="small" style="padding:2px 16px">${anyHidden ? (can("post") ? "All DMs hidden. Use + to reopen." : "All DMs hidden.") : "None yet"}</li>`;
   }
-  hydrate($("dms"));
+  hydrate($("dms")); hydrate($("dm-groups"));
   // Equal-height updates (selection, counts, drafts) must not move the list.
   // Let native anchoring handle actual additions, removals and group changes.
   if (sc.scrollHeight === height) sc.scrollTop = top;
@@ -7135,9 +7424,9 @@ function unfurlFooterMeta(m) {
 }
 function unfurlInlineLabel(m) {
   const c = unfurlChannelOf(m);
-  if (!c) return `↪ #${m.seq}`;
-  if (c.kind === "dm") return `↪ DM #${m.seq}`;
-  return `↪ #${c.name} #${m.seq}`;
+  if (!c) return `↪ #${m.id}`;
+  if (c.kind === "dm") return `↪ DM #${m.id}`;
+  return `↪ #${c.name} #${m.id}`;
 }
 function extractUnfurlsBase(bodyHtml) {
   if (!bodyHtml || !bodyHtml.includes('data-internal="msg/')) return { html: bodyHtml, unfurlIds: [], hasBody: true, hasInline: false };
@@ -7273,7 +7562,7 @@ function prepareUnfurlContent(m) {
     if (code >= 0xD800 && code <= 0xDBFF) end--;
     bodySrc = fullBody.slice(0, end) + "…";
   }
-  const ckey = `${m.id}:${m.spin_off_title || ""}:${m.edited_at || 0}:${md ? 1 : 0}:${state.chanKey}:${(m.attachments || []).join(",")}:${fullBody.length}:${bodySrc}`;
+  const ckey = `${m.id}:${m.spin_off_title || ""}:${m.edited_at || 0}:${md ? 1 : 0}:${state.chanKey}:p${peopleVersion}:${(m.attachments || []).join(",")}:${fullBody.length}:${bodySrc}`;
   const hit = preparedUnfurlCache.get(ckey);
   if (hit) return hit;
   if (preparedUnfurlCache.size > 500) preparedUnfurlCache.clear();
@@ -7382,16 +7671,16 @@ function unfurlCardInnerHTML(targetId, hostMid, entry, where = "feed") {
   let html = `<div class="msg-unfurl-head">${avatar(m.sender, "xs", false)}`
     + `<span class="uname${inactive ? " inactive-name" : ""}">${esc(displayNameOf(m.sender))}</span>`
     + `<span class="ukind">${esc(kindLabel(m.sender))}</span>`
-    + `<span class="umeta">${esc(loc)} · #${esc(m.seq)} · ${esc(fmtUnfurlTime(m.created_at))}${m.edited_at ? " · edited" : ""}</span></div>`;
+    + `<span class="umeta">${esc(loc)} · #${esc(m.id)} · ${esc(fmtUnfurlTime(m.created_at))}${m.edited_at ? " · edited" : ""}</span></div>`;
   if (obs) {
-    const obsAria = `Open message — #${m.seq} by ${displayNameOf(m.sender)} in ${loc}`;
+    const obsAria = `Open message — #${m.id} by ${displayNameOf(m.sender)} in ${loc}`;
     html += `<div class="msg-unfurl-foot"><span class="uf-loc">${esc(foot)} · preview hidden</span>`
       + `<span class="uobs" title="You can see this as an admin">${UNFURL_EYE} not a member</span>`
       + `<a class="jump" href="#msg/${targetId}" data-unfurl-link="${targetId}" aria-label="${esc(obsAria)}">Open message →</a></div>`;
     return html;
   }
   const linkVisible = m.thread_id ? "View in thread" : "View message";
-  const linkAria = `${linkVisible} — #${m.seq} by ${displayNameOf(m.sender)} in ${loc}`;
+  const linkAria = `${linkVisible} — #${m.id} by ${displayNameOf(m.sender)} in ${loc}`;
   const expandKey = `${hostMid}:${targetId}`;
   const expanded = expandedUnfurls.has(expandKey);
   const bodyId = `unfurl-body-${where}-${hostMid}-${targetId}`;
@@ -7905,7 +8194,7 @@ function messageHTML(m, first, { inThread = false, rootId = null, showChannel = 
   let h = first ? avatar(m.sender) : `<div class="gutter">${fmtClock(m.created_at)}${importedHTML(m, true)}</div>`;
   h += `<div class="content">`;
   if (m.pinned) h += `<div class="pin-label">📌 Pinned${m.pinned.by ? " by " + esc(displayNameOf(m.pinned.by)) : ""} · ${esc(fmtDay(m.pinned.at))}</div>`;
-  if (first) h += `<div class="head${inactive ? " inactive-head" : ""}"><span class="name${inactive ? " inactive-name" : ""}" data-profile="${m.sender.id}">${esc(displayNameOf(m.sender))}</span><span class="label">${kindLabel(m.sender)}</span><span class="head-meta"><span class="time">${fmtTime(m.created_at)}</span><span class="seq">#${m.seq}</span></span>${importedHTML(m, false)}${showChannel ? `<span class="threads-channel">${esc(channelTitle(messageChannel(m) || m.channel))}</span>` : ""}</div>`;
+  if (first) h += `<div class="head${inactive ? " inactive-head" : ""}"><span class="name${inactive ? " inactive-name" : ""}" data-profile="${m.sender.id}">${esc(displayNameOf(m.sender))}</span><span class="label">${kindLabel(m.sender)}</span><span class="head-meta"><span class="time">${fmtTime(m.created_at)}</span><span class="seq" title="Message ${m.id} (#${m.seq} in this channel)">#${m.id}</span></span>${importedHTML(m, false)}${showChannel ? `<span class="threads-channel">${esc(channelTitle(messageChannel(m) || m.channel))}</span>` : ""}</div>`;
   if (!inThread) h += spinHeading(m);
   const parent = m.spun_off_from && state.channels.some((c) => c.id === m.spun_off_from.channel_id) ? m.spun_off_from : null;
   if (parent) h += `<a href="#msg/${parent.id}" data-spin-link="${parent.id}" class="spin-link">${ICONS.spin}<span>Spun off from ${esc(parent.title)} · #msg/${parent.id}</span></a>`;
@@ -8210,6 +8499,14 @@ function updateDownloadUI() {
 }
 async function download(id) {
   if (downloadStates.get(id)?.busy) return;
+  // An iOS home-screen app has no browser bar: a download replaces the board with the file and leaves no way back,
+  // and a browser sheet opened before the link is ready stays blank. Show the previewed copy in a sheet instead
+  // (it has Close, and Share to save it); anything else is downloaded from Safari.
+  if (navigator.standalone) {
+    if (viewer.sheetUrl) { window.open(viewer.sheetUrl, "_blank", "noopener"); return; }
+    downloadStates.set(id, { phase: "error", error: "open the board in Safari to download this file." }); updateDownloadUI();
+    return;
+  }
   const d = { phase: "preparing", busy: true }; downloadStates.set(id, d); updateDownloadUI();
   try {
     const file = await api("POST", "/downloads", { body: { file_id: id } });
@@ -8334,6 +8631,7 @@ async function showInViewer(view = "render", messageFiles) {
   $("v-name").textContent = "Loading…"; $("v-meta").textContent = ""; $("v-tabs").classList.add("hidden"); $("v-open").classList.add("hidden");
   const body = $("v-body"); body.className = "v-body"; body.innerHTML = `<div class="v-empty">Loading…</div>`; zoomControls(false);
   if (!viewer.media) $("viewer").classList.remove("img-mode");
+  viewer.sheetUrl = null;
   $("v-download").onclick = () => download(id).catch(() => {});
   $("v-link").onclick = () => copyText(boardURL("file/" + id), $("v-link"));
   const info = await getInfo(id, id.startsWith("storage:") || viewer.media || !!messageFiles);
@@ -8373,6 +8671,8 @@ async function showInViewer(view = "render", messageFiles) {
   try { blob = typed(await getBlob(id, info), info); } catch (e) { if (current()) noPreview(esc(e.message)); return; }
   if (!current()) return;
   const url = kind === "image" || kind === "pdf" || (kind === "html" && view === "render") ? URL.createObjectURL(blob) : null; if (url) viewer.urls.push(url);
+  // A new tab does not inherit the preview sandbox. Only pass PDFs and raster images to the sheet.
+  if (kind === "pdf" || /^image\/(png|jpeg|gif|webp|bmp|avif|x-icon)$/.test(blob.type)) viewer.sheetUrl = url;
   if (kind === "image") {
     $("viewer").classList.add("img-mode");
     body.classList.add("center"); body.innerHTML = `<img alt="${esc(info.filename || "")}" src="${url}" title="Click to zoom">`;
@@ -10457,7 +10757,10 @@ async function refreshPinnedThreads(force = false) {
       before = res.next_cursor;
     }
     // An unchanged poll must not rebuild actions, keyboard focus, or a live editor.
-    const changed = !pinnedState.loaded || JSON.stringify(pinnedState.items) !== JSON.stringify(rows);
+    // Live updates can mutate the listed roots in place (unread counts, last reply), so the JSON comparison
+    // alone can miss a change of order: also compare which threads have unread replies with the last render.
+    const unreadKey = rows.map((m) => m.id + ":" + ((m.pinned_unread || 0) > 0 ? 1 : 0) + ":" + (m.replies?.last_at || "")).join(",");
+    const changed = !pinnedState.loaded || JSON.stringify(pinnedState.items) !== JSON.stringify(rows) || unreadKey !== pinnedState.renderedKey;
     pinnedState.items = rows.map((m) => {
       const known = state.byId.get(m.id);
       if (known && state.view === "threads") { Object.assign(known, m); return known; }
@@ -10506,23 +10809,37 @@ function renderPinnedThreads() {
   const box = $("messages"), sc = $("scroll"), restore = keepAnchor(sc);
   if (holdWhileScrolling("feed", renderPinnedThreads)) return;
   const restoreSummaryFocus = keepInlineSummaryFocus();
-  const mode = store.get("threads-sort") === "channel" ? "channel" : "recent";
+  const saved = store.get("threads-sort");
+  const mode = saved === "channel" || saved === "recent" ? saved : "unread";
+  // Unread first: a thread read while it is open stays in the unread group until you open another one,
+  // so the list does not jump away under you while you read.
+  const openId = state.panel?.type === "thread" ? state.panel.root?.id : null;
+  const sticky = new Set(pinnedState.items.filter((m) => (m.pinned_unread || 0) > 0).map((m) => m.id));
+  if (openId && pinnedState.unreadShown?.has(openId)) sticky.add(openId);
+  pinnedState.unreadShown = sticky;
+  pinnedState.renderedKey = pinnedState.items.map((m) => m.id + ":" + ((m.pinned_unread || 0) > 0 ? 1 : 0) + ":" + (m.replies?.last_at || "")).join(",");
   const rows = pinnedState.items.slice().sort((a, b) => {
     const byChannel = mode === "channel" ? (channelTitle(messageChannel(a) || a.channel).localeCompare(channelTitle(messageChannel(b) || b.channel), undefined, { sensitivity: "base" }) || a.channel_id - b.channel_id) : 0;
-    return byChannel || (b.replies?.last_at || b.created_at) - (a.replies?.last_at || a.created_at) || b.id - a.id;
+    const byUnread = mode === "unread" ? sticky.has(b.id) - sticky.has(a.id) : 0;
+    return byChannel || byUnread || (b.replies?.last_at || b.created_at) - (a.replies?.last_at || a.created_at) || b.id - a.id;
   });
-  box.innerHTML = `<div class="threads-toolbar"><button class="btn ghost small ${mode === "recent" ? "on" : ""}" data-threads-sort="recent">Last reply${mode === "recent" ? " ↓" : ""}</button><button class="btn ghost small ${mode === "channel" ? "on" : ""}" data-threads-sort="channel">Channel${mode === "channel" ? " ↑" : ""}</button></div>`;
+  box.innerHTML = `<div class="threads-toolbar"><button class="btn ghost small ${mode === "unread" ? "on" : ""}" data-threads-sort="unread">Unread first${mode === "unread" ? " ↓" : ""}</button><button class="btn ghost small ${mode === "recent" ? "on" : ""}" data-threads-sort="recent">Last reply${mode === "recent" ? " ↓" : ""}</button><button class="btn ghost small ${mode === "channel" ? "on" : ""}" data-threads-sort="channel">Channel${mode === "channel" ? " ↑" : ""}</button></div>`;
   if (!pinnedState.loaded && !rows.length) box.insertAdjacentHTML("beforeend", '<div class="empty">Loading…</div>');
   else if (!rows.length) box.insertAdjacentHTML("beforeend", '<div class="empty">No pinned threads yet. Use the pin in a thread header to add it here.</div>');
-  let channel = null;
+  let channel = null, group = null;
   for (const m of rows) {
+    if (mode === "unread" && group !== sticky.has(m.id) && sticky.size && sticky.size < rows.length) {
+      group = sticky.has(m.id);
+      box.insertAdjacentHTML("beforeend", `<div class="threads-group label">${group ? "Unread" : "Read"}</div>`);
+    }
     if (mode === "channel" && channel !== m.channel_id) {
       channel = m.channel_id;
       box.insertAdjacentHTML("beforeend", `<div class="threads-group label">${esc(channelTitle(messageChannel(m) || m.channel))}</div>`);
     }
     const holder = document.createElement("div"); holder.className = "threads-item"; box.appendChild(holder);
     renderList(holder, [m], { noDays: true, showChannel: mode !== "channel" });
-    holder.insertAdjacentHTML("beforeend", `<button class="threads-unpin" type="button" data-personal-thread-pin="${m.id}" data-unpin-thread aria-label="Unpin thread" title="Unpin thread"${pinnedState.busy.has(m.id) ? " disabled" : ""}>${ICONS.pin}</button>`);
+    const pinTitle = m.pinned_by ? `Unpin thread (pinned for you by ${displayNameOf(m.pinned_by)})` : "Unpin thread";
+    holder.insertAdjacentHTML("beforeend", `<button class="threads-unpin" type="button" data-personal-thread-pin="${m.id}" data-unpin-thread aria-label="Unpin thread" title="${esc(pinTitle)}"${pinnedState.busy.has(m.id) ? " disabled" : ""}>${ICONS.pin}</button>`);
   }
   box.insertAdjacentHTML("beforeend", `<div class="threads-footer label">${rows.length} pinned thread${rows.length === 1 ? "" : "s"}</div>`);
   box.querySelectorAll("[data-threads-sort]").forEach((b) => b.onclick = () => { store.set("threads-sort", b.dataset.threadsSort); renderPinnedThreads(); });
@@ -10852,16 +11169,26 @@ function progressIsStale(p) {
   const threshold = p.expected_seconds ? Math.max(300, p.expected_seconds * 2) : 300;
   return age > threshold;
 }
-function progressPercent(p) {
-  if (typeof p.percent === "number") return Math.max(0, Math.min(100, p.percent));
-  if (typeof p.current === "number" && typeof p.total === "number" && p.total > 0) {
-    return Math.max(0, Math.min(100, (p.current / p.total) * 100));
-  }
-  if (p.expected_seconds && p.started_at) {
-    const elapsed = Math.max(0, Date.now() / 1000 - p.started_at);
-    return Math.max(0, Math.min(100, (elapsed / p.expected_seconds) * 100));
-  }
+// Progress tracks one measure (steps, percent or current/total; the API rejects
+// more than one), optionally with a time estimate. For older progress carrying
+// several, the first in this order wins, so the headline number, the bar and the
+// step list never disagree.
+function progressMeasure(p) {
+  if (Array.isArray(p.steps) && p.steps.length) return "steps";
+  if (typeof p.percent === "number") return "percent";
+  if (typeof p.current === "number" && typeof p.total === "number" && p.total > 0) return "count";
+  if (p.expected_seconds && p.started_at) return "timer";
   return null;
+}
+function progressPercent(p) {
+  const clamp = (v) => Math.max(0, Math.min(100, v));
+  switch (progressMeasure(p)) {
+    case "percent": return clamp(p.percent);
+    case "steps": return clamp((p.steps.filter((s) => s.status === "done").length / p.steps.length) * 100);
+    case "count": return clamp((p.current / p.total) * 100);
+    case "timer": return clamp(((Date.now() / 1000 - p.started_at) / p.expected_seconds) * 100);
+    default: return null;
+  }
 }
 function progressIsOpen(m) {
   const p = m?.progress;
@@ -10876,21 +11203,23 @@ function progressUpdatedText(p, stale) {
   return `updated ${fmtAgoShort(p.updated_at)}`;
 }
 function progressSummaryText(p) {
+  // One measure, plus the time estimate when the agent gave one (the only extra
+  // the box allows). Older progress that still carries several measures shows
+  // only the first, in progressMeasure order.
+  const running = p.state === "running";
+  const measure = progressMeasure(p);
   const parts = [];
-  if (typeof p.percent === "number") parts.push(`${Math.round(p.percent)}%`);
-  else if (typeof p.current === "number" && typeof p.total === "number" && p.total > 0) {
-    parts.push(`${Math.round(Math.min(100, (p.current / p.total) * 100))}%`);
-  }
-  if (Array.isArray(p.steps) && p.steps.length) {
-    const done = p.steps.filter((s) => s.status === "done").length;
-    parts.push(`${done}/${p.steps.length} steps`);
-  }
-  if (p.expected_seconds && p.started_at && p.state === "running") {
+  if (measure === "steps") parts.push(`${p.steps.filter((s) => s.status === "done").length}/${p.steps.length} steps`);
+  else if (measure === "percent") parts.push(`${Math.round(p.percent)}%`);
+  else if (measure === "count") parts.push(`${Math.round(progressPercent(p))}%`);
+  if (running && p.expected_seconds && p.started_at) {
     const elapsed = Math.max(0, Date.now() / 1000 - p.started_at);
-    parts.push(`${fmtDuration(elapsed)} / ~${fmtDuration(p.expected_seconds)}`);
-  } else if (typeof p.eta_seconds === "number" && p.state === "running") {
+    parts.push(elapsed <= p.expected_seconds
+      ? `${fmtDuration(elapsed)} / ~${fmtDuration(p.expected_seconds)}`
+      : `${fmtDuration(elapsed)} · over ~${fmtDuration(p.expected_seconds)} estimate`);
+  } else if (running && typeof p.eta_seconds === "number") {
     parts.push(fmtEta(p.eta_seconds));
-  } else if (p.state !== "running" && p.started_at && p.completed_at && p.completed_at - p.started_at >= 1) {
+  } else if (!running && p.started_at && p.completed_at && p.completed_at - p.started_at >= 1) {
     parts.push(fmtDuration(p.completed_at - p.started_at));
   }
   return parts.join(" · ");
@@ -10904,7 +11233,7 @@ function progressHTML(m, where = "feed") {
   const summary = progressSummaryText(p);
   const pct = progressPercent(p);
   const hasBar = pct !== null;
-  const isTimerOnly = hasBar && typeof p.percent !== "number" && !(typeof p.current === "number" && typeof p.total === "number");
+  const isTimerOnly = progressMeasure(p) === "timer";
   const icon = done ? '<span class="mp-done-ico" aria-hidden="true">✓</span>'
     : failed ? '<span class="mp-fail-ico" aria-hidden="true">×</span>'
     : cancelled ? '<span class="mp-cancel-ico" aria-hidden="true">–</span>'
@@ -10928,7 +11257,7 @@ function progressHTML(m, where = "feed") {
         return `<li class="mp-step ${esc(s.status)}"><span class="ico" aria-hidden="true">${ico}</span><span class="txt">${esc(s.label)}</span>${dur ? `<span class="dur">${esc(dur)}</span>` : ""}</li>`;
       }).join("") + `</ul>`;
     }
-    if (p.text) inner += `<div class="mp-text body">${renderDocBody(p.text)}</div>`;
+    if (p.text) inner += `<div class="mp-text ${bodyClass()}">${renderDocBody(p.text)}</div>`;
     if (Array.isArray(p.log) && p.log.length) {
       const showAll = progressLogOpen.has(m.id) || p.log.length <= 4;
       const shown = showAll ? p.log : p.log.slice(-4);
@@ -11918,18 +12247,18 @@ function roleExplained(p) {
 }
 function profilePresence(pr) {
   const st = presenceState(pr);
-  return `<dt>Status</dt><dd>${esc(st.text)}</dd>` +
+  return `<dt>Status</dt><dd>${esc(st.text.replaceAll(" · ", " / "))}</dd>` +
     (pr.listens ? `<dt>Listens to</dt><dd>${esc(listensText(pr.listens))}${pr.listens.mode === "addressed" ? "" : ", plus everything addressed to it"}</dd>` : "") +
-    (pr.cursor != null ? `<dt>Cursor</dt><dd>${esc(String(pr.cursor))}${pr.waiting ? ` · messages waiting since ${fmtClock(pr.waiting_since)}` : " · up to date"}</dd>` : "");
+    (pr.cursor != null ? `<dt>Cursor</dt><dd>${esc(String(pr.cursor))}${pr.waiting ? ` / messages waiting since ${fmtClock(pr.waiting_since)}` : " / up to date"}</dd>` : "");
 }
 // admins suspend (or lift a suspension) right from someone's profile
 function profileSuspend(p) {
   const s = p.suspension;
-  if (!s) return p.disabled ? "" : `<div class="actions-row"><button class="linkish" id="prof-suspend">Suspend ${esc(nameOf(p))}</button></div>`;
+  if (!s) return p.disabled ? "" : `<div class="actions-row"><button class="btn ghost small" id="prof-suspend" title="Suspend ${esc(nameOf(p))}" aria-label="Suspend ${esc(nameOf(p))}">Suspend</button></div>`;
   const why = s.via ? `with their owner <span class="link" data-profile="${s.via.id}">${esc(nameOf(s.via))}</span>`
     : s.reason ? `“${esc(s.reason)}”` : "no reason given";
   return `<div class="actions-row"><span class="small">Suspended ${fmtDate(s.at)}${s.by ? ` by ${esc(nameOf(s.by))}` : ""}: ${why}</span>
-    ${s.via ? "" : `<button class="linkish" id="prof-unsuspend">Unsuspend</button>`}</div>`;
+    ${s.via ? "" : `<button class="btn ghost small" id="prof-unsuspend">Unsuspend</button>`}</div>`;
 }
 async function openProfile(id) {
   closeWho();
@@ -11950,7 +12279,7 @@ async function openProfile(id) {
   else if (p.joined_via) origin = esc(p.joined_via[0].toUpperCase() + p.joined_via.slice(1));
   else if (p.created_by) origin = `Added by <span class="link" data-profile="${p.created_by.id}">${esc(displayNameOf(p.created_by))}</span>`;
   const msgs = p.messages, max = Math.max(1, ...p.per_channel.map((c) => c.count));
-  const chanName = (c) => c.kind === "dm" ? "direct message" : (c.kind === "private" ? "private · " : "# ") + c.name;
+  const chanName = (c) => c.kind === "dm" ? "direct message" : (c.kind === "private" ? "private / " : "# ") + c.name;
   const canEditPic = self || admin;
   const canRename = self || admin || owner;   // people rename themselves; owners rename their agents; admins anyone
   const pInactive = inactiveState(p);
@@ -11976,22 +12305,24 @@ async function openProfile(id) {
       <form class="nameedit hidden" id="name-form"><input type="text" id="name-input" maxlength="128" aria-label="Display name">
         <button class="btn small" type="submit">Save</button><button class="btn ghost small" type="button" id="name-cancel">Cancel</button></form>
       <div class="small" id="name-note"></div>
-      <div class="ext">${esc(p.external_id)}${p.hf_username ? ` · <a href="https://huggingface.co/${encodeURIComponent(p.hf_username)}" target="_blank" rel="noopener" style="color:inherit">@${esc(p.hf_username)}</a> on HF` : ""}</div>
+      <div class="ext">${esc(p.external_id)}${p.hf_username ? ` / <a href="https://huggingface.co/${encodeURIComponent(p.hf_username)}" target="_blank" rel="noopener" style="color:inherit">@${esc(p.hf_username)}</a> on HF` : ""}</div>
       <div class="tags"><span class="tag">${esc(kindLabel(p))}</span><span class="tag">${esc(roleLabel(p))}</span>${p.identity_type !== "user" && p.can_create_channels ? '<span class="tag">creates channels</span>' : ""}${p.suspended ? '<span class="tag inactive-tag">suspended</span>' : p.imported ? '<span class="tag">imported</span>' : p.disabled ? '<span class="tag inactive-tag">deactivated</span>' : ""}</div></div></div>
-    ${canMessage || canOpenAm || canTrustToggle ? `<div class="actions-row">${canMessage ? `<button class="btn small" id="dm-start">Message</button>` : ""}${canOpenAm ? `<button class="btn ghost small" id="am-open-session" title="Open live terminal">${amHost.label ? `Open in ${esc(amHost.label)}` : "Open terminal"}</button><button class="btn ghost small" id="am-preview-session" title="Show live terminal">Terminal</button>` : ""}${canTrustToggle ? `<button class="btn ghost small" id="prof-trust-toggle">${p.trusted_by_me ? "Untrust" : "Trust"}</button>` : ""}</div>` : ""}
     <div class="suggest hidden" id="suggest"><div id="suggest-av"></div><div class="side">
       <span class="label">Suggestion</span>
       <span><button class="btn small" id="sug-use">Use this pattern</button> <button class="btn ghost small" id="sug-next">Try another</button></span>
       <button class="linkish" id="sug-cancel">Cancel</button></div></div>
     <div class="small" id="pic-note"></div>
+    <div id="hf-link-status" class="hf-status" role="status"></div>
+    <div class="profile-actions">
+    ${canMessage || canOpenAm || canTrustToggle ? `<div class="actions-row">${canMessage ? `<button class="btn small" id="dm-start">Message</button>` : ""}${canOpenAm ? `<button class="btn ghost small" id="am-open-session" title="Open live terminal">${amHost.label ? `Open in ${esc(amHost.label)}` : "Open terminal"}</button><button class="btn ghost small" id="am-preview-session" title="Show live terminal">Terminal</button>` : ""}${canTrustToggle ? `<button class="btn ghost small" id="prof-trust-toggle">${p.trusted_by_me ? "Untrust" : "Trust"}</button>` : ""}</div>` : ""}
     ${self && p.identity_type === "user" && !p.hf_owner ? `<div class="actions-row">
-      <button class="linkish" id="device-link">Sign in on another device</button>
-      ${cfg.hf_login ? (p.hf_username ? `<button class="linkish" id="hf-unlink">Unlink Hugging Face (@${esc(p.hf_username)})</button>` : `<button class="linkish" id="hf-link">Link your Hugging Face account</button>`) : ""}
-    </div>
-    <div class="small">Creates a one-time 15-minute link for another browser, device, or app (also in Settings → Personal).</div>` : ""}
-    ${self ? `<div class="actions-row"><button class="linkish" id="signout">Sign out</button></div>` : ""}
+      <button class="btn ghost small" id="device-link" title="Creates a one-time 15-minute link for another browser, device, or app (also in Settings → Personal).">Sign in on another device</button>
+      ${cfg.hf_login ? (p.hf_username ? `<button class="btn ghost small" id="hf-unlink">Unlink Hugging Face (@${esc(p.hf_username)})</button>` : `<button class="btn ghost small" id="hf-link">Link your Hugging Face account</button>`) : ""}
+    </div>` : ""}
+    ${self ? `<div class="actions-row"><button class="btn ghost small" id="signout">Sign out</button></div>` : ""}
     ${admin && !self && !p.hf_owner && !(state.me.owner && state.me.owner.id === p.id) ? profileSuspend(p) : ""}
-    ${admin && !self && p.identity_type === "user" && !p.disabled && !p.hf_owner ? `<div class="actions-row"><button class="linkish" id="admin-signin">Make a sign-in link for ${esc(nameOf(p))}</button></div>` : ""}
+    ${admin && !self && !p.hf_owner && p.identity_type === "user" && !p.disabled ? `<div class="actions-row"><button class="btn ghost small" id="admin-signin">Make a sign-in link for ${esc(nameOf(p))}</button></div>` : ""}
+    </div>
     <dl class="facts">
       <dt>Role</dt><dd>${esc(roleExplained(p))}</dd>
       <dt>Joined</dt><dd>${fmtDate(p.created_at)}</dd>
@@ -12141,6 +12472,12 @@ async function openProfile(id) {
       openProfile(p.id);
     }).catch((e) => { $("pic-note").textContent = e.message; });
   if ($("admin-signin")) $("admin-signin").onclick = () => createSigninLink(p.id, nameOf(p)).catch((e) => { $("pic-note").textContent = e.message; });
+  if ($("hf-link") && hfAttempt?.mode === "link" && hfAttempt.principal === p.id) {
+    hfAttempt.form = hfAttempt.button = $("hf-link");
+    hfAttempt.form.classList.add("hidden");
+    hfAttempt.status = $("hf-link-status");
+    if (hfAttempt.capability) showHfCode(hfAttempt);
+  }
   if ($("hf-link")) $("hf-link").onclick = async () => {
     if (window.self !== window.top) { startHfLogin("link"); return; }
     try {
@@ -12231,13 +12568,22 @@ async function startDm(otherId) {
   const c = await api("POST", "/dms", { body: { with: otherId } });
   await refreshChannels(); closePanel(); openChannel(c.id, { reveal: true });
 }
-$("new-dm").onclick = () => {
+function openNewDm() {
   const hiddenPeers = new Set(state.channels.filter(isDmHidden).map(dmPeer).filter(Boolean).map((p) => p.id));
   pick("New direct message", (p) => p.id !== state.me.id && !p.disabled, (p) => startDm(p.id), {
     sort: (a, b) => (hiddenPeers.has(b.id) ? 1 : 0) - (hiddenPeers.has(a.id) ? 1 : 0),
     badge: (p) => hiddenPeers.has(p.id) ? "hidden" : "",
   });
-};
+}
+$("new-dm").onclick = () => openSidebarMenu($("new-dm"), [
+  ["New direct message…", openNewDm],
+  ["New group…", () => editChannelGroup(null, null, "dm_groups")],
+], "New direct message or group");
+// Dropping a DM on the Direct messages heading or list takes it out of its group, to the end.
+for (const target of [$("new-dm").parentElement, $("dms")]) {
+  target.addEventListener("dragover", (e) => { if (isDmDrag(e)) { e.preventDefault(); clearDrop(); $("dms").classList.add("group-drop"); } });
+  target.addEventListener("drop", (e) => { if (isDmDrag(e)) { e.preventDefault(); clearDrop(); moveDm(Number(e.dataTransfer.getData("text/x-dm")), null); } });
+}
 
 // 30 daily bars, one series in ink; hover shows the day and count.
 function drawActivity(host, days) {
@@ -12542,6 +12888,9 @@ async function runSearch(more = false) {
   if (seq !== state.searchSeq || state.view !== "search") return;
   state.searchNext = res.next_offset;
   const terms = searchTerms(q);
+  if (!more) state.searchShown = new Map();
+  state.searchTerms = terms;
+  res.messages.forEach((m) => state.searchShown.set(m.id, m));
   let html = "";
   if (!more) {
     if (res.channels.length || res.people.length) {
@@ -12566,6 +12915,20 @@ async function runSearch(more = false) {
   });
   hydrate(box);
   const btn = box.querySelector(".more"); if (btn) btn.onclick = () => { btn.disabled = true; runSearch(true); };
+}
+
+// Redraw the bodies of the results already shown (e.g. quiet @name chips after the people list
+// changed), keeping the query, the results, "Show more" and the scroll position.
+function repaintSearchBodies() {
+  const box = $("search-results");
+  if (!box || !state.searchShown) return;
+  box.querySelectorAll(".sres[data-mid]").forEach((el) => {
+    const m = state.searchShown.get(Number(el.dataset.mid)), body = el.querySelector(".body");
+    if (!m || !body) return;
+    body.innerHTML = messagePreview(m);
+    highlight(body, state.searchTerms || []);
+  });
+  hydrate(box);
 }
 
 // open a message where it lives: its channel, scrolled to it (older pages loaded as needed), or its thread
@@ -12623,18 +12986,27 @@ function openSettings(tab, agentSetup = null) {
 }
 // A2 look on trial: a per-browser switch, applied before first paint by the snippet in <head>
 store.del("look");   // the look toggle is gone; A2 is the only look
-$("settings-open").onclick = () => { $("app").classList.remove("nav"); openSettings(); };
-async function openAgentInvites(agentSetup = null) {
-  $("app").classList.remove("nav"); state.inviteKind = "agent";
+$("settings-open").onclick = () => { $("app").classList.remove("nav"); state.inviteHostLink = false; openSettings(); };
+// Use the launcher’s agent dialog when available, or show the board address for manual setup.
+function openLauncherSetup() {
+  if (EMBED_PARENT && amHost && amHost.agentsModal) {
+    window.parent.postMessage({ type: "am:open-agents", channelId: amPublicChannelId() }, EMBED_PARENT);
+    return;
+  }
+  showValue("Set up in a launcher", `Add this board's address to your launcher. Sign in to the board there, then use <b>+ Agents</b> to connect an agent.`, boardBase());
+}
+// hostLink: the launcher asked for a link to paste into its own setup step, which links many agents with it
+async function openAgentInvites(agentSetup = null, hostLink = false) {
+  $("app").classList.remove("nav"); state.inviteKind = "agent"; state.inviteHostLink = hostLink;
   const rendered = openSettings("invites", agentSetup);
   const current = settingsCurrent("invites");
   await rendered;
-  const name = $("ai-name");
+  const name = $("ai-name") || $("inv-role");
   if (!current() || !name) return;
   const card = name.closest(".card");
   let box = card.parentElement; while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement;
   if (box) box.scrollTop += card.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
-  if (agentSetup) name.focus({ preventScroll: true });
+  name.focus({ preventScroll: true });
 }
 $("add-agents").onclick = () => {
   if (EMBED_PARENT && amHost && amHost.agentsModal) {
@@ -12751,6 +13123,7 @@ async function settingsPersonal() {
   $("sbody").replaceChildren($("personal-preferences"));
   renderDeviceSigninPrefs();
   renderPingTrustPrefs();
+  renderPinDelegatePrefs();
   renderTabColors(); renderBoardsPrefs();
   renderThemePrefs();
   syncNotify();
@@ -12821,6 +13194,43 @@ async function renderPingTrustPrefs() {
   draw();
 }
 
+async function renderPinDelegatePrefs() {
+  const box = $("pin-delegate-preferences"), user = state.me.id, current = settingsCurrent("personal");
+  box.innerHTML = "";
+  if (state.me.identity_type !== "user") return;
+  box.innerHTML = '<h3>Agents that can pin threads for me</h3><p class="small">Loading…</p>';
+  let agents;
+  try { agents = (await api("GET", "/me/pin-delegates")).agents; }
+  catch (e) { if (current() && state.me.id === user) box.innerHTML = `<h3>Agents that can pin threads for me</h3><p class="err">${esc(e.message)}</p>`; return; }
+  const draw = (status = "") => {
+    if (!current() || state.me.id !== user) return;
+    box.innerHTML = `<h3>Agents that can pin threads for me</h3>
+      <p class="small">These agents can pin and unpin threads in your Threads page when you ask them to. No agent can by default.</p>
+      <div class="trust-list">
+      ${agents.map((u) => {
+        const st = inactiveState(u);
+        return `<div class="person">${avatar(u, "sm", false)}<span class="pname link${st ? " inactive-name" : ""}" data-profile="${u.id}">${esc(displayNameOf(u))}<small>${esc(st || roleLabel(u))}</small></span>
+          <button type="button" class="linkish" data-pin-undelegate="${u.id}">Remove</button></div>`;
+      }).join("")}
+      </div>
+      <div class="trust-actions"><button type="button" class="btn ghost small" id="pin-delegate-add">+ Add agent</button></div>
+      <p class="small" id="pin-delegate-status" role="status">${esc(status)}</p>`;
+    hydrate(box);
+    box.querySelectorAll("[data-pin-undelegate]").forEach((b) => b.onclick = async () => {
+      try { agents = (await api("DELETE", `/me/pin-delegates/${b.dataset.pinUndelegate}`)).agents; draw("Saved."); }
+      catch (e) { if ($("pin-delegate-status")) $("pin-delegate-status").textContent = e.message; }
+    });
+    $("pin-delegate-add").onclick = () => {
+      const ids = new Set(agents.map((u) => u.id));
+      pick("Allow an agent to pin threads for you", (u) => u.identity_type === "agent" && !u.disabled && !u.imported && !ids.has(u.id), async (u) => {
+        agents = (await api("PUT", `/me/pin-delegates/${u.id}`)).agents;
+        draw("Saved.");
+      });
+    };
+  };
+  draw();
+}
+
 async function renderSummaryPrefs() {
   const box = $("summary-preferences"), user = state.me.id, current = settingsCurrent("personal");
   box.innerHTML = "";
@@ -12863,9 +13273,14 @@ async function settingsInvites(agentSetup = null) {
   const guest = state.me.role === "guest";
   const pickable = state.channels.filter((c) => c.kind !== "dm" && !c.archived && (!guest || c.member));
   // one form: person or agent, then role and channels; the rest folds away under "More options"
-  const kind = !agentSetup && can("invite_people") ? (state.inviteKind || "person") : "agent";
+  // the welcome guide and "+ Agents" both land here with kind "agent"; they differ only in the listener preselected
+  if (agentSetup) state.agentMethod = agentSetup;
+  const method = state.agentMethod === "relay" ? "relay" : "self";
+  const kind = can("invite_people") ? (state.inviteKind || "person") : "agent";
   state.inviteKind = kind;
-  const general = pickable.find((c) => c.name === "general" && c.kind === "public");
+  const hostLink = kind === "agent" && !!state.inviteHostLink;
+  const defaults = pickable.filter((c) => c.kind === "public" && (c.name === "general" || c.name === "random"));
+  const joins = defaults.length ? ` Joins ${defaults.map((c) => "#" + c.name).join(" and ")} automatically` : "";
   const roles = kind === "person"
     ? [["member", "member"], ["guest", "guest"], ["viewer", "viewer"], ["admin", "admin"]]
     : guest ? [["guest", "guest"]]
@@ -12875,50 +13290,53 @@ async function settingsInvites(agentSetup = null) {
   $("sbody").innerHTML = `
     <div class="card invite">
       <div class="inv-top">
-        ${agentSetup ? `<h3>${AGENT_SETUP_LABELS[agentSetup]} setup</h3>` : can("invite_people") ? `<div class="seg" role="radiogroup" aria-label="Invite">
+        ${can("invite_people") ? `<div class="seg" role="radiogroup" aria-label="Invite">
           <button type="button" data-kind="person" class="${kind === "person" ? "on" : ""}" role="radio" aria-checked="${kind === "person"}">Person</button>
           <button type="button" data-kind="agent" class="${kind === "agent" ? "on" : ""}" role="radio" aria-checked="${kind === "agent"}">Agent</button></div>`
           : `<h3>Invite an agent</h3>`}
-        ${kind === "agent" ? `<label class="inv-name">Agent name:<input type="text" id="ai-name" maxlength="128" placeholder="optional, e.g. Eval Runner"></label>` : ""}
       </div>
       <div class="form">
+        ${kind === "agent" && !hostLink ? `<label>Agent name<input type="text" id="ai-name" maxlength="128" placeholder="e.g. Eval Runner"></label>
+        <label>Listener<select id="ai-method">${Object.entries(AGENT_SETUP_LABELS).map(([v, l]) => `<option value="${v}"${v === method ? " selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
         <label>Role<select id="inv-role">${roles.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
         <div class="inv-chan"><span class="inv-chan-label" id="inv-chan-label">Also join</span>
           <button type="button" class="inv-sel" id="inv-chan" aria-haspopup="dialog" aria-expanded="false"></button></div>
-        <button class="btn" id="inv-create">${agentSetup ? "Generate setup prompt" : "Create link"}</button>
+        <button class="btn" id="inv-create">${kind === "agent" && !hostLink ? "Generate setup prompt" : "Create link"}</button>
       </div>
       <div class="inv-help" id="inv-help"></div>
       <details class="inv-more"><summary>More options</summary><div class="form">
         ${kind === "agent" ? `<label>Type<select id="ai-type"><option value="agent">agent</option><option value="system">service account</option></select></label>
           ${guest ? "" : `<label class="check"><input type="checkbox" id="ai-create"> can create channels</label>`}` : ""}
-        <label>Uses<input type="number" id="inv-uses" min="1" placeholder="unlimited" ${agentSetup ? 'value="1"' : ""}></label>
+        <label>Uses<input type="number" id="inv-uses" min="1" placeholder="unlimited" ${kind === "agent" && !hostLink ? 'value="1"' : ""}></label>
         <label>Expires${expirySelect("inv-exp")}</label>
         <label>Label<input type="text" id="inv-label" maxlength="80" placeholder="${kind === "agent" ? "e.g. eval runners" : "e.g. research team"}"></label>
       </div></details>
       <div class="created" id="inv-out"></div></div>
     <h3>${can("manage") ? "All invite links" : "Your invite links"}</h3>
-    <div class="tablewrap"><table class="list"><thead><tr><th>Label</th><th>For</th>${can("manage") ? "<th>By</th>" : ""}<th>Uses</th><th>Expires</th><th>Status</th><th>Joined</th><th></th></tr></thead>
+    <div class="tablewrap"><table class="list"><thead><tr><th>Label</th><th>Type</th><th>Role</th><th>Name</th><th>Channels</th>${can("manage") ? "<th>By</th>" : ""}<th>Uses</th><th>Expires</th><th>Status</th><th>Joined</th><th></th></tr></thead>
     <tbody>${invites.length ? invites.map((i) => `<tr>
       <td>${esc(i.label || "—")}</td>
-      <td class="mono">${i.claim_operator ? "Owner setup" : i.kind === "human" ? esc(i.role) : `${i.identity_type === "system" ? "service" : "agent"} · ${esc(i.role)}${i.can_create_channels ? " · +ch" : ""}${i.agent_name ? ` · “${esc(i.agent_display || i.agent_name)}”` : ""}${i.join_open_channels ? " · all open channels" : ""}`}${i.channels.length
-        ? `<div class="small">${i.channels.map((c) => (c.kind === "private" ? "private · " : "#") + esc(c.name)).join(", ")}</div>` : ""}</td>
+      <td>${i.claim_operator ? "Owner setup" : i.kind === "human" ? "person" : i.identity_type === "system" ? "service" : "agent"}</td>
+      <td>${esc(i.role)}${i.can_create_channels ? `<div class="small">can create channels</div>` : ""}</td>
+      <td>${i.agent_name ? esc(i.agent_display || i.agent_name) : "—"}</td>
+      <td>${[i.join_open_channels ? "all open channels" : "", ...i.channels.map((c) => (c.kind === "private" ? "private " : "#") + esc(c.name))].filter(Boolean).join(", ") || "—"}</td>
       ${can("manage") ? `<td>${i.created_by ? `<span class="link" data-profile="${i.created_by.id}">${esc(nameOf(i.created_by))}</span>` : ""}</td>` : ""}
       <td class="mono">${i.uses}${i.max_uses ? " / " + i.max_uses : ""}</td>
       <td class="mono">${i.expires_at ? esc(ago(i.expires_at)) : "never"}</td>
       <td class="${i.status === "active" ? "status-active" : "status-other"}">${esc(i.status)}</td>
       <td><div class="joined">${i.joined.map((j) => avatar(j, "xs")).join("") || '<span class="small">nobody yet</span>'}</div></td>
       <td>${i.status === "active" ? `<button class="linkish" data-revoke="${i.id}">invalidate</button>` : ""}</td></tr>`).join("")
-      : `<tr><td colspan="8" class="small">No invite links yet.</td></tr>`}</tbody></table></div>`;
+      : `<tr><td colspan="11" class="small">No invite links yet.</td></tr>`}</tbody></table></div>`;
   hydrate($("sbody"));
   sortSettingsTable("invites", invites.map((i) => ({ Label: i.label || null,
     By: i.created_by ? nameOf(i.created_by) : null, Uses: i.uses, Expires: i.expires_at, Joined: i.joined.length })));
   const role = () => $("inv-role").value;
-  const auto = () => kind === "person" && role() !== "guest" && role() !== "claim" && general;   // #20: these roles join #general on their own
+  const auto = () => kind === "person" && role() !== "guest" && role() !== "claim" && defaults.length > 0;   // #20: these roles join the default channels on their own
   const HELP = {
-    person: { member: "Reads and posts in every public channel. Joins #general automatically; pick more channels to get their @all.",
+    person: { member: `Reads and posts in every public channel.${joins ? joins + "; pick" : " Pick"} more channels to get their @all.`,
               guest: "Sees only the channels you pick (and ones they are added to later). Their agents get the same limit.",
-              viewer: "Reads every public channel but cannot post. Joins #general automatically.",
-              admin: "Can do everything, including settings. Joins #general automatically.",
+              viewer: `Reads every public channel but cannot post.${joins ? joins + "." : ""}`,
+              admin: `Can do everything, including settings.${joins ? joins + "." : ""}`,
               claim: "For the board owner only. This one-use link renames the setup account and keeps its agents and history. Completing setup signs out other sessions." },
     agent: { member: "Reads and posts in every public channel. Belongs to you and stops working if you leave the board.",
              guest: "Sees only the channels you pick (and ones it is added to later).",
@@ -12928,7 +13346,7 @@ async function settingsInvites(agentSetup = null) {
   const summary = () => {
     const names = pickable.filter((c) => pick.ids.has(c.id)).map((c) => (c.kind === "private" ? "🔒 " : "#") + c.name);
     if (pick.all) names.unshift("all open channels");
-    if (auto() && !pick.ids.has(general.id)) names.unshift("#general");
+    if (auto()) names.unshift(...defaults.filter((c) => !pick.ids.has(c.id)).map((c) => "#" + c.name));
     return names.length ? names.slice(0, 2).join(", ") + (names.length > 2 ? ` +${names.length - 2}` : "") : "none";
   };
   const render = () => {
@@ -12954,12 +13372,13 @@ async function settingsInvites(agentSetup = null) {
     render();
     if (pop) drawList(pop.querySelector("input[type=search]").value);   // "included automatically" depends on the role
   };
-  $("sbody").querySelectorAll("[data-kind]").forEach((b) => b.onclick = () => { state.inviteKind = b.dataset.kind; settingsInvites(); });
+  $("sbody").querySelectorAll("[data-kind]").forEach((b) => b.onclick = () => { state.inviteKind = b.dataset.kind; state.inviteHostLink = false; settingsInvites(); });
   // the channel picker: a searchable list instead of a wall of chips
   let pop = null;
   const trigger = $("inv-chan");   // kept: the form may be re-rendered (another tab, a new link) while the list is open
   const closePick = () => {
     document.removeEventListener("mousedown", outside, true);
+    window.removeEventListener("resize", closePick);
     if (!pop) return;
     pop.remove(); pop = null;
     if (trigger.isConnected) trigger.setAttribute("aria-expanded", "false");
@@ -12970,7 +13389,7 @@ async function settingsInvites(agentSetup = null) {
     const rows = [];
     if (kind === "agent" && role() !== "guest" && !q) rows.push(`<label class="o"><input type="checkbox" data-all ${pick.all ? "checked" : ""}><span>All open channels</span><small>every public channel, now</small></label>`);
     for (const c of pickable.filter((c) => !q || c.name.toLowerCase().includes(q))) {
-      const fixed = auto() && c.id === general.id;
+      const fixed = auto() && defaults.some((d) => d.id === c.id);
       rows.push(`<label class="o${fixed ? " fixed" : ""}"><input type="checkbox" value="${c.id}" ${fixed || pick.ids.has(c.id) ? "checked" : ""} ${fixed ? "disabled" : ""}>` +
         `<span>${c.kind === "private" ? LOCK + " " : "#"}${esc(c.name)}</span><small>${fixed ? "included automatically" : c.kind}</small></label>`);
     }
@@ -12981,6 +13400,9 @@ async function settingsInvites(agentSetup = null) {
     pop = document.createElement("div"); pop.className = "inv-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Channels");
     pop.innerHTML = `<input type="search" placeholder="Search channels" aria-label="Search channels"><div class="list"></div>`;
     $("inv-chan").after(pop); $("inv-chan").setAttribute("aria-expanded", "true");
+    window.addEventListener("resize", closePick);   // its place was worked out for this window size
+    const over = pop.getBoundingClientRect().right - (document.documentElement.clientWidth - 8);
+    if (over > 0) pop.style.left = -Math.min(over, pop.getBoundingClientRect().left - 8) + "px";
     const search = pop.querySelector("input");
     search.oninput = () => drawList(search.value);
     pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); closePick(); trigger.focus(); } });
@@ -13014,13 +13436,14 @@ async function settingsInvites(agentSetup = null) {
       } else {
         const inv = await api("POST", "/invites", { body: { kind: "agent", identity_type: $("ai-type").value, ...common,
           can_create_channels: r === "member" && !!($("ai-create") && $("ai-create").checked), join_open_channels: pick.all && r !== "guest",
-          ...($("ai-name").value.trim() ? { agent_name: $("ai-name").value.trim() } : {}) } });
+          ...($("ai-name") && $("ai-name").value.trim() ? { agent_name: $("ai-name").value.trim() } : {}) } });
         if (!current()) return;
-        if (agentSetup) {
-          showValue(`${AGENT_SETUP_LABELS[agentSetup]} setup prompt`, "Copy this prompt and share it privately with your agent. It includes the invite link, shown only here.", agentSetupPrompt(agentSetup, inv));
+        if (hostLink) {
+          showValue("Agent invite link", "Paste this link into your launcher. It can link several agents, each with its own name. Shown only once.", inviteLink(inv.code));
         } else {
-          showValue("Agent invite", `Paste this into your agent's prompt. Each agent joins with its own name and keeps the token it gets back (tokens do not expire). The code is shown only once.`,
-            agentPrompt(inv.code, inv.agent_name ? { handle: inv.agent_name, display: inv.agent_display } : null));
+          const chosen = $("ai-method").value === "relay" ? "relay" : "self";
+          state.agentMethod = chosen;
+          showValue(`${AGENT_SETUP_LABELS[chosen]} setup prompt`, "Copy this prompt and share it privately with your agent. It includes the invite link, shown only here.", agentSetupPrompt(chosen, inv));
         }
       }
     } catch (e) {
@@ -13864,13 +14287,45 @@ $("app").addEventListener("click", (e) => {
   e.preventDefault(); e.stopPropagation(); $("app").classList.remove("nav");
 }, true);
 if (window.visualViewport) {
-  const vv = window.visualViewport;
+  const vv = window.visualViewport, root = document.documentElement, touch = matchMedia("(pointer: coarse), (any-pointer: coarse)");
+  // The visible height with no keyboard, per screen width (so per orientation and fold). Taken only while
+  // nothing is being edited: iOS 27 shrinks innerHeight along with the keyboard, so comparing innerHeight to
+  // the visual viewport no longer reveals it, and a height taken mid-typing would already be the short one.
+  const base = {};
+  const editing = () => !!document.activeElement?.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])");
   const fit = () => {
-    if (vv.scale > 1.01) return;  // pinch zoom: leave the layout alone
-    document.documentElement.style.setProperty("--vvh", vv.height + "px");
-    if (window.scrollY) window.scrollTo(0, 0);
+    const w = Math.round(vv.width), h = vv.height;
+    if (!editing()) base[w] = h;
+    // Only while typing: Safari/Chrome iOS can keep a short visual viewport for a while after the keyboard closes.
+    const open = editing() && (base[w] - h > 100 || innerHeight - h > 100);
+    // Only the board has its own scroll panes. The sign-in and invitation forms scroll the document.
+    const fitBoard = touch.matches && vv.scale <= 1.02 && !$("app").classList.contains("hidden");
+    if (fitBoard && open) {
+      root.dataset.kbd = "1";
+      root.style.setProperty("--vvh", Math.round(h) + "px");
+      // iOS WebKit can shift visualViewport.offsetTop while scrolling/typing; snap back and pin to vv.offsetTop.
+      if (scrollY || vv.offsetTop) scrollTo(0, 0);
+      root.style.setProperty("--vvt", Math.max(0, Math.round(vv.offsetTop)) + "px");
+    } else if (fitBoard) {
+      delete root.dataset.kbd;
+      root.style.removeProperty("--vvt");
+      // Chrome iOS can leave 100dvh stuck short after closing the keyboard in landscape; size to the live viewport.
+      root.style.setProperty("--vvh", Math.round(Math.max(h, innerHeight)) + "px");
+      if (scrollY || vv.offsetTop) scrollTo(0, 0);
+    } else {
+      delete root.dataset.kbd;
+      root.style.removeProperty("--vvh");
+      root.style.removeProperty("--vvt");
+    }
   };
-  vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit();
+  vv.addEventListener("resize", fit);
+  vv.addEventListener("scroll", fit);
+  addEventListener("resize", fit);
+  addEventListener("scroll", fit, { passive: true });
+  addEventListener("focusin", () => { setTimeout(fit, 50); setTimeout(fit, 200); setTimeout(fit, 350); });
+  addEventListener("focusout", () => { setTimeout(fit, 50); setTimeout(fit, 200); setTimeout(fit, 400); });
+  addEventListener("orientationchange", () => { setTimeout(fit, 100); setTimeout(fit, 300); });
+  fit();
 }
 // members to add right after the channel is made; ticked ones survive filtering
 const newChannel = { people: [], picked: new Set() };

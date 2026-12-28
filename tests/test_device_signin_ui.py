@@ -39,11 +39,12 @@ def test_device_signin_link_in_settings_and_profile(env):
             assert "15 minutes" in page.locator("#show-text").inner_text()
             page.locator("#show-close").click()
 
-            # Profile panel also has the link with clear helper copy
+            # Profile panel also has the link, explained on hover
             page.locator("#me-who").click()
             pw.expect(page.locator("#device-link")).to_be_visible()
-            panel_text = page.locator("#panel-scroll").inner_text()
-            assert "Settings" in panel_text
+            # the explanation is the button's hover text, so the actions fit on one line
+            assert "Settings" in page.locator("#device-link").get_attribute("title")
+            assert page.locator("#signout").bounding_box()["y"] == page.locator("#device-link").bounding_box()["y"]
             page.locator("#device-link").click()
             pw.expect(page.locator("#show-dialog")).to_be_visible()
             code_val_2 = page.locator("#show-code").inner_text().strip()

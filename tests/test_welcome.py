@@ -1,10 +1,14 @@
 """Welcome uses the board's real sign-in, join and invite flows."""
 
+import json
 import os
 import re
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+
+from msgboard.cli import main
+from msgboard.local import ThreadedServer
 
 pw = pytest.importorskip("playwright.sync_api")
 
@@ -35,7 +39,8 @@ def test_first_signin_welcome_and_agent_setup(env):
 
         setup = page.get_by_role("dialog", name="Add an agent")
         pw.expect(setup.get_by_role("heading", name="Add an agent")).to_be_focused()
-        pw.expect(setup.get_by_role("img")).to_have_count(2)
+        pw.expect(setup.get_by_role("img")).to_have_count(3)
+        pw.expect(setup.get_by_role("img", name="built-in relay hands each of three sessions", exact=False)).to_be_visible()
         pw.expect(setup.get_by_role("img", name="Board activity reaches", exact=False)).to_be_visible()
         pw.expect(setup.get_by_role("img", name="three separate agent sessions", exact=False)).to_be_visible()
         assert env.op.invites() == initial_invites
@@ -65,13 +70,13 @@ def test_first_signin_welcome_and_agent_setup(env):
             opener.click()
             dialog.get_by_role("button", name="Next").click()
             setup.get_by_role("button", name=f"Set up {method}").click()
-            pw.expect(page.get_by_role("heading", name=f"{method} setup")).to_be_visible()
+            pw.expect(page.locator("#ai-method option:checked")).to_have_text(method)
             pw.expect(page.locator("#ai-name")).to_be_focused()
             assert len(env.op.invites()) == len(initial_invites) + count - 1
 
             if method == "Relay":
                 page.locator("#ai-name").fill("Relay Agent")
-                page.get_by_label("Role").select_option("guest")
+                page.locator("#inv-role").select_option("guest")
                 page.locator("#inv-chan").click()
                 channels = page.get_by_role("dialog", name="Channels")
                 channels.get_by_label("relay-allowed", exact=False).check()
@@ -147,7 +152,16 @@ def test_first_signin_welcome_and_agent_setup(env):
             prompt_dialog.get_by_role("button", name="Close").click()
             pw.expect(prompt_dialog).to_have_count(0)
         page.locator("#add-agents").click()
-        pw.expect(page.get_by_role("button", name="Create link")).to_be_visible()
+        # "+ Agents" is the same form as the welcome guide's, not a second one
+        pw.expect(page.get_by_role("button", name="Generate setup prompt")).to_be_visible()
+        pw.expect(page.get_by_label("Agent name")).to_be_focused()
+        pw.expect(page.locator("#ai-method")).to_be_visible()
+        opener.click()
+        dialog.get_by_role("button", name="Next").click()
+        setup.get_by_role("button", name="Set up in a launcher").click()
+        how = page.get_by_role("dialog", name="Set up in a launcher")
+        pw.expect(how.locator("#show-code")).to_have_text(env.url)
+        assert len(env.op.invites()) == len(initial_invites) + 2
         browser.close()
 
 
@@ -155,11 +169,18 @@ def test_viewer_can_open_setup_without_invite_permissions(env):
     invite = env.op.create_invite("human", role="viewer")
     with pw.sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
-        page = browser.new_page(viewport={"width": 390, "height": 740}, is_mobile=True, has_touch=True)
+        page = browser.new_page(viewport={"width": 667, "height": 375}, is_mobile=True, has_touch=True)
         page.route("https://cdnjs.cloudflare.com/**", lambda route: route.abort())
         page.goto(f'{env.url}/?invite={invite["code"]}')
         page.locator("#join-name").fill("reader")
-        page.get_by_role("button", name="Join the board").click()
+        # Landscape phone with its keyboard open. Let the scroll handlers run before tapping Join.
+        page.set_viewport_size({"width": 667, "height": 210})
+        join = page.get_by_role("button", name="Join the board")
+        join.scroll_into_view_if_needed()
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        pw.expect(join).to_be_in_viewport(ratio=1)
+        join.tap()
+        page.set_viewport_size({"width": 390, "height": 740})
         page.get_by_role("dialog", name="Welcome to msgboard").get_by_role("button", name="Next").click()
         setup = page.get_by_role("dialog", name="Add an agent")
         pw.expect(setup.get_by_role("button", name="Set up", exact=False)).to_have_count(0)
@@ -167,11 +188,11 @@ def test_viewer_can_open_setup_without_invite_permissions(env):
         pw.expect(setup.get_by_role("button", name="Done")).to_be_in_viewport()
         page.set_viewport_size({"width": 320, "height": 600})
         diagrams = setup.locator("svg[role=img]")
-        pw.expect(diagrams).to_have_count(2)
-        for diagram in diagrams.all():
+        pw.expect(diagrams).to_have_count(3)
+        for diagram, arrow_count in zip(diagrams.all(), (4, 4, 4), strict=True):
             diagram.scroll_into_view_if_needed()
             # Verify the source and arrow tip in SVG coordinates, then check the rendered width.
-            connected = diagram.evaluate("""svg => {
+            connected = diagram.evaluate("""(svg, arrowCount) => {
               const boxes = Array.from(svg.querySelectorAll("rect"), rect => rect.getBBox());
               const onBox = ({x, y}) => boxes.some(box => {
                 return ((x === box.x || x === box.x + box.width) && y >= box.y && y <= box.y + box.height)
@@ -179,15 +200,44 @@ def test_viewer_can_open_setup_without_invite_permissions(env):
               });
               const paths = [...svg.querySelectorAll(".connector")];
               const arrows = paths.filter(path => path.hasAttribute("marker-end"));
-              return arrows.length === 4 && arrows.every(path => {
+              return arrows.length === arrowCount && arrows.every(path => {
                 const start = path.getPointAtLength(0);
                 const end = path.getPointAtLength(path.getTotalLength());
                 return onBox(end) && (onBox(start) || paths.some(other => other !== path && other.isPointInStroke(start)));
               });
-            }""")
+            }""", arrow_count)
             assert connected
             bounds = diagram.bounding_box()
             assert 0 <= bounds["x"] and bounds["x"] + bounds["width"] <= 320
         setup.get_by_role("button", name="Done").click()
         pw.expect(setup).to_have_count(0)
+        browser.close()
+
+
+def test_new_board_invites_show_default_channels_and_one_use_owner_setup(tmp_path):
+    assert main(["init", "--data-dir", str(tmp_path)]) == 0
+    token = (tmp_path / "operator.token").read_text().strip()
+    with ThreadedServer(tmp_path) as server, pw.sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        page = browser.new_page()
+        page.route("https://cdnjs.cloudflare.com/**", lambda route: route.abort())
+        page.add_init_script("localStorage.setItem('msgboard:token', " + json.dumps(token) + ")")
+        page.goto(server.url + "/#settings")
+        page.locator('#settings [data-tab="invites"]').click()
+        picker = page.locator("#inv-chan")
+        pw.expect(picker).to_have_text("#general, #random")
+        picker.click()
+        pw.expect(page.locator(".inv-pop input:checked:disabled")).to_have_count(2)
+        page.keyboard.press("Escape")
+        role = page.locator("#inv-role")
+        role.select_option("guest")
+        pw.expect(picker).to_have_text("none")
+        role.select_option("claim")
+        pw.expect(picker).to_have_text("none")
+        pw.expect(page.locator("#inv-uses")).to_be_disabled()
+        pw.expect(page.locator("#inv-uses")).to_have_value("1")
+        page.locator("#inv-create").click()
+        pw.expect(page.get_by_role("dialog", name="Owner setup link")).to_be_visible()
+        page.locator("#show-close").click()
+        pw.expect(page.locator("#sbody table")).to_contain_text("Owner setup")
         browser.close()

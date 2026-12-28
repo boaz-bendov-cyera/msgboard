@@ -96,6 +96,8 @@ def cmd_init(args) -> int:
         conn.execute("BEGIN IMMEDIATE")
         try:
             _, token = store.create_operator(conn, time.time())
+            if getattr(args, "default_channels", False):   # the command line asks for them unless told not to
+                store.ensure_default_channels(conn, time.time())
             _write_secret_file(tmp_path, token)
             conn.execute("COMMIT")
         except BaseException:
@@ -327,7 +329,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("init", help="create or migrate a board; never overwrites existing credentials")
     p.add_argument("--data-dir", required=True)
-    p.set_defaults(func=cmd_init)
+    p.add_argument("--no-default-channels", dest="default_channels", action="store_false",
+                   help="do not create #general and #random on a new board")
+    p.set_defaults(func=cmd_init, default_channels=True)
 
     p = sub.add_parser("serve", help="run the HTTP server in the foreground (Ctrl-C to stop)")
     p.add_argument("--data-dir", required=True)

@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 
 import pytest
 
@@ -33,11 +34,6 @@ def test_message_progress_api_lifecycle_and_permissions(env):
         "label": "Backfilling metrics",
         "current": 2000,
         "total": 20000,
-        "steps": [
-            {"label": "Fetch data", "status": "done", "duration_s": 12},
-            {"label": "Backfill rows", "status": "active"},
-            {"label": "Run checks", "status": "pending"},
-        ],
     }
     status_msg = agent_a.post(
         cid,
@@ -171,7 +167,7 @@ def test_message_progress_api_lifecycle_and_permissions(env):
     assert logged["progress"]["log"][0]["text"] == "Tried hypothesis 3"
     assert logged["progress"]["log"][-1]["text"] == "Tried hypothesis 22"
 
-    # Terminal PUTs always merge onto existing fields (even when percent + detail are supplied),
+    # Terminal PUTs always merge onto existing fields (even when detail is supplied),
     # and passing null clears an explicit field; cancelled is a supported terminal state.
     term_msg = agent_a.post(
         cid,
@@ -186,12 +182,11 @@ def test_message_progress_api_lifecycle_and_permissions(env):
     with env.http(agent_a.token) as h:
         failed_term = h.put(
             f"/messages/{term_msg['id']}/progress",
-            json={"state": "failed", "detail": "Disk full", "percent": 40, "eta_seconds": None},
+            json={"state": "failed", "detail": "Disk full", "eta_seconds": None},
         )
         assert failed_term.status_code == 200, failed_term.text
         fp = failed_term.json()["progress"]
     assert fp["state"] == "failed"
-    assert fp["percent"] == 40
     assert fp["detail"] == "Disk full"
     assert fp["steps"] == [{"label": "Extract", "status": "done", "duration_s": 5}]
     assert len(fp["log"]) == 1
@@ -272,11 +267,6 @@ def test_message_progress_ui_live_updates_and_collapse_on_done(env, tmp_path):
             "total": 20000,
             "detail": "13,600 / 20,000 rows · batch 14/20",
             "eta_seconds": 80,
-            "steps": [
-                {"label": "Load shard", "status": "done", "duration_s": 8},
-                {"label": "Recompute", "status": "active"},
-                {"label": "Verify", "status": "pending"},
-            ],
         },
     )
     sam.post(cid, "Thanks, ping me when batch 20 lands.", reply_to=m_bar["id"])
@@ -392,7 +382,7 @@ def test_message_progress_ui_live_updates_and_collapse_on_done(env, tmp_path):
         pw.expect(bar_widget.locator(".mp-body")).to_have_count(0)
 
         # Marking done collapses to a 1-line summary (with Done badge) that can be expanded to inspect steps/detail.
-        blue.set_progress(m_bar["id"], "done", percent=100, detail="20,000 / 20,000 rows")
+        blue.set_progress(m_bar["id"], "done", current=20000, detail="20,000 / 20,000 rows")
         pw.expect(bar_widget).to_contain_text("Done", timeout=15000)
         pw.expect(bar_widget.locator(".mp-body")).to_have_count(0)
         bar_widget.locator("[data-progress-toggle]").click()
@@ -451,14 +441,13 @@ def test_running_progress_puts_merge_so_the_box_keeps_its_note_and_log(env):
     _, _, agent = env.agent("purple", owner=sam, display_name="purple")
     cid = sam.create_channel("merge-work")["id"]
     msg = agent.post(cid, "Running the suite.")
-    steps = [{"label": "unit", "status": "active"}, {"label": "browser", "status": "pending"}]
-    agent.set_progress(msg["id"], label="Tests", steps=steps, percent=10, text="Running **unit**",
+    agent.set_progress(msg["id"], label="Tests", percent=10, text="Running **unit**",
                        log=[{"text": "started", "at": 1}])
     agent.append_progress_log(msg["id"], "unit: 12 passed")
 
-    # A PUT that only moves the bar keeps the label, steps, note and the appended log line.
+    # A PUT that only moves the bar keeps the label, note and the appended log line.
     p = agent.set_progress(msg["id"], percent=50)["progress"]
-    assert p["percent"] == 50 and p["label"] == "Tests" and p["steps"] == steps
+    assert p["percent"] == 50 and p["label"] == "Tests"
     assert p["text"] == "Running **unit**"
     assert [e["text"] for e in p["log"]] == ["started", "unit: 12 passed"]
 
@@ -471,10 +460,10 @@ def test_running_progress_puts_merge_so_the_box_keeps_its_note_and_log(env):
 
     # Finishing keeps everything inspectable; restarting finished progress starts from the new fields only.
     done = agent.set_progress(msg["id"], "done", percent=100)["progress"]
-    assert done["state"] == "done" and done["steps"] == steps and len(done["log"]) == 2
+    assert done["state"] == "done" and done["label"] == "Tests" and len(done["log"]) == 2
     again = agent.set_progress(msg["id"], label="Second run", percent=0)["progress"]
     assert again["state"] == "running" and again["label"] == "Second run"
-    assert "steps" not in again and "log" not in again
+    assert "text" not in again and "log" not in again
 
     # In the browser, a percent-only update leaves the open box at the same height.
     with pw.sync_playwright() as w:
@@ -482,13 +471,100 @@ def test_running_progress_puts_merge_so_the_box_keeps_its_note_and_log(env):
         page = browser.new_page(viewport={"width": 1280, "height": 900})
         page.add_init_script("localStorage.setItem('msgboard:token', " + json.dumps(token) + ")")
         _serve_pinned_cdn(page)
-        agent.set_progress(msg["id"], steps=steps, text="Running **browser**", log=[{"text": "unit ok", "at": 2}])
+        note = "Running **browser** tests.\n\n- Desktop\n- Mobile\n\nChecking layout."
+        agent.set_progress(msg["id"], text=note, log=[{"text": "unit ok", "at": 2}])
         page.goto(env.url + "/#merge-work")
         box = page.locator(f'#messages [data-msg-progress="{msg["id"]}"]')
         pw.expect(box.locator(".mp-log")).to_contain_text("unit ok")
+        # Newlines between Markdown blocks must not add blank lines around or inside the list.
+        blocks = box.locator(".mp-text p, .mp-text li")
+        pw.expect(blocks).to_have_count(4)
+        gaps = blocks.evaluate_all("""nodes => nodes.slice(1).map((node, i) =>
+            node.getBoundingClientRect().top - nodes[i].getBoundingClientRect().bottom)""")
+        assert all(0 <= gap <= 10 for gap in gaps), gaps
         before = box.bounding_box()["height"]
         agent.set_progress(msg["id"], percent=80)
         pw.expect(box.locator(".mp-head")).to_contain_text("80%")
         pw.expect(box.locator(".mp-text")).to_contain_text("Running browser")
         assert box.bounding_box()["height"] == before
+
+        # With Markdown unavailable, preserve the newlines in the original note.
+        page.route("https://cdnjs.cloudflare.com/**", lambda route: route.abort())
+        page.reload()
+        pw.expect(box.locator(".mp-text")).to_have_css("white-space", "pre-wrap")
+        assert box.locator(".mp-text").inner_text() == note.replace("**", "")
+        browser.close()
+
+
+def test_progress_takes_one_measure_plus_an_optional_time_estimate(env):
+    _, _, sam = env.human("sam", display_name="person-a")
+    _, _, agent = env.agent("purple", owner=sam, display_name="purple")
+    cid = sam.create_channel("one-measure")["id"]
+    steps = [{"label": "a", "status": "done"}, {"label": "b", "status": "active"}]
+    with env.http(agent.token) as http:
+        r = http.post(f"/channels/{cid}/messages", headers={"Idempotency-Key": "one-measure-x"},
+                      json={"body": "x", "progress": {"steps": steps, "percent": 20}})
+        assert r.status_code == 400 and "one measure" in r.text, r.text
+        msg = http.post(f"/channels/{cid}/messages", headers={"Idempotency-Key": "one-measure-y"},
+                        json={"body": "y", "progress": {"steps": steps, "expected_seconds": 240}})
+        assert msg.status_code == 201, msg.text
+        mid = msg.json()["id"]
+        # Adding a second measure on top of the stored one is rejected too.
+        r = http.put(f"/messages/{mid}/progress", json={"state": "running", "percent": 50})
+        assert r.status_code == 400 and "steps and percent" in r.text, r.text
+    # The Python client distinguishes explicit null from omitted fields on each switch.
+    p = agent.set_progress(mid, steps=None, current=3, total=4)["progress"]
+    assert "steps" not in p and p["current"] == 3 and p["expected_seconds"] == 240
+    p = agent.set_progress(mid, current=None, total=None, percent=0)["progress"]
+    assert "current" not in p and "total" not in p and p["percent"] == 0
+    p = agent.set_progress(mid, percent=None, steps=steps)["progress"]
+    assert "percent" not in p and p["steps"] == steps and p["expected_seconds"] == 240
+
+
+def test_mixed_progress_from_an_older_board_can_be_updated_and_finished(env):
+    cid = env.op.create_channel("upgrade")["id"]
+    steps = [{"label": "Build", "status": "active"}]
+    mixed = {"current": 1, "total": 4, "percent": 0, "label": "Job", "expected_seconds": 60}
+    first, second = [env.op.post(cid, body, progress={"label": "Job"})["id"] for body in ("Build", "Test")]
+    # Simulate the payloads accepted before the single-measure rule.
+    env.close()
+    db = sqlite3.connect(env.data_dir / "board.db")
+    with db:
+        db.executemany("UPDATE message_progress SET payload_json=? WHERE message_id=?",
+                       [(json.dumps({**mixed, "steps": steps}), first), (json.dumps(mixed), second)])
+    db.close()
+    env.restart()
+
+    heartbeat = env.op.set_progress(first)["progress"]
+    assert heartbeat["steps"] == steps and heartbeat["expected_seconds"] == 60
+    assert not {"percent", "current", "total"}.intersection(heartbeat)
+    finished = env.op.set_progress(second, "done")["progress"]
+    assert finished["state"] == "done" and finished["label"] == "Job" and finished["percent"] == 0
+    assert "current" not in finished and "total" not in finished
+
+
+def test_progress_headline_shows_one_measure_and_the_time_estimate(env):
+    """Headline = the one measure (older mixed progress: steps, then percent, then current/total) plus the time estimate."""
+    _, token, sam = env.human("sam", display_name="person-a")
+    sam.create_channel("dev-msgboard")
+    with pw.sync_playwright() as w:
+        browser = w.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        page = browser.new_page()
+        page.add_init_script("localStorage.setItem('msgboard:token', " + json.dumps(token) + ")")
+        _serve_pinned_cdn(page)
+        page.goto(env.url + "/#dev-msgboard")
+        page.wait_for_function("typeof progressSummaryText === 'function'")
+        now = "Date.now() / 1000"
+        steps = '[{label: "a", status: "done"}, {label: "b", status: "active"}]'
+        cases = {
+            # The reported (pre-validation) case: percent + count + 1/2 steps + a 4 min estimate, 18 min in.
+            f'{{state: "running", percent: 20, current: 1, total: 2, steps: {steps}, expected_seconds: 240, started_at: {now} - 1096}}': ("1/2 steps · 18:16 · over ~04:00 estimate", 50),
+            f'{{state: "running", steps: {steps}, expected_seconds: 240, started_at: {now} - 30}}': ("1/2 steps · 00:30 / ~04:00", 50),
+            f'{{state: "running", percent: 20}}': ("20%", 20),
+            f'{{state: "running", current: 3, total: 4, eta_seconds: 80}}': ("75% · ~1m 20s left", 75),
+            f'{{state: "running", expected_seconds: 240, started_at: {now} - 60}}': ("01:00 / ~04:00", 25),
+        }
+        for js, (text, pct) in cases.items():
+            got = page.evaluate(f"(() => {{ const p = {js}; return [progressSummaryText(p), Math.round(progressPercent(p))]; }})()")
+            assert got == [text, pct], (js, got)
         browser.close()
