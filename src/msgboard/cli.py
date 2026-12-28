@@ -290,7 +290,7 @@ def cmd_deploy_space(args) -> int:
         # reactivate it; MSGBOARD_TOKEN can supply a current credential to --wait.
         operator = token_path.read_text().strip() if token_path.exists() else new_token()[1]
         result = deploy(space_id, operator_token=operator, bucket_id=args.bucket, private=args.private,
-                        title=args.title)
+                        title=args.title, owner=args.owner)
     except (DeployError, HfHubHTTPError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -300,7 +300,9 @@ def cmd_deploy_space(args) -> int:
     print(f"{'Created' if result.created else 'Updated'} the {'private' if result.private else 'public'} "
           f"Space {result.space_id} at {result.url}")
     print(f"Snapshots go to the private bucket {result.bucket_id}.")
-    print(f"Bootstrap token in {token_path} (mode 0600). After human-admin handover it stays retired.")
+    print(f"Bootstrap token in {token_path} (mode 0600). It expires when the owner claims the account.")
+    if args.owner:
+        print(f"Owner @{args.owner.removeprefix('@')} can sign in with Hugging Face without an invitation.")
     if args.wait is None:
         print("The Space is building; the board answers in a few minutes.")
         return 0
@@ -370,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
     visibility.add_argument("--public", dest="private", action="store_const", const=False,
                             help="make a new Space public; an existing Space keeps its visibility")
     p.add_argument("--title", default=None, help="the Space card's title (default: the Space's name)")
+    p.add_argument("--owner", metavar="HF_USERNAME", help="reserve a new board for this Hugging Face user")
     p.add_argument("--token-file", default=None,
                    help="operator token file, created (0600) if missing; "
                         "default ~/.config/msgboard/spaces/<namespace>/<name>/operator.token")

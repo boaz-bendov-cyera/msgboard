@@ -360,11 +360,12 @@ location.replace("/");
         await board.db.write(store.set_hf_username, p.id, None, time.time())
         return {"hf_username": None}
 
-    async def hf_join(code: str, username: str, hf_name: str | None, state: str, login: Login) -> dict | str:
+    async def hf_join(code: str, username: str, hf_name: str | None, state: str, login: Login,
+                      sub: str | None) -> dict | str:
         """Sign in if this HF account is linked already (the invite stays unused), else join with it.
         Returns the join result, or where to send the person to pick another name."""
         try:
-            return await board.db.write(store.sign_in_with_hf, username, time.time())
+            return await board.db.write(store.sign_in_with_hf, username, time.time(), sub)
         except ApiError as exc:
             if exc.status != 404:
                 raise
@@ -419,8 +420,10 @@ location.replace("/");
         if not isinstance(info, dict):
             return failed("Sign-in failed", "Invalid Hugging Face profile.", 502)
         username = info.get("preferred_username")
-        if not username:
+        if not isinstance(username, str) or not username:
             return failed("Sign-in failed", "No username in the Hugging Face profile.", 502)
+        # Only the HF provider can attest an ID resolved by the Hub at deployment.
+        sub = info.get("sub") if provider == "https://huggingface.co" else None
         if handoff:
             # Cancellation/expiry may have happened while waiting for the provider.
             current = handoff_for(entry.handoff)
@@ -430,7 +433,7 @@ location.replace("/");
         mode, target = entry.mode, entry.target
         try:
             if mode == "link":
-                await board.db.write(store.set_hf_username, target, username, time.time())
+                await board.db.write(store.set_hf_username, target, username, time.time(), sub)
                 await adopt_hf_picture(board, target, username)
                 if entry.handoff:
                     return completed({"linked": True, "principal_id": target, "hf_username": username}, entry.handoff)
@@ -438,11 +441,11 @@ location.replace("/");
                              f"<p>You can now sign in as <b>@{html.escape(username)}</b> on any device.</p>"
                              '<p><a href="/">Back to the board</a></p>')
             if mode == "join":
-                result = await hf_join(target, username, info.get("name"), state, entry)
+                result = await hf_join(target, username, info.get("name"), state, entry, sub)
                 if isinstance(result, str):
                     return RedirectResponse(result, status_code=303)
             else:
-                result = await board.db.write(store.sign_in_with_hf, username, time.time())
+                result = await board.db.write(store.sign_in_with_hf, username, time.time(), sub)
             if result.get("principal", {}).get("id"):
                 await adopt_hf_picture(board, result["principal"]["id"], username)
         except ApiError as exc:

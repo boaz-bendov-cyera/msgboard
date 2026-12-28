@@ -146,7 +146,8 @@ PING_TRUST_MODES = ("everyone", "trusted")
 
 
 def get_settings(conn) -> dict:
-    values = dict(conn.execute("SELECT key, value FROM settings WHERE key NOT IN ('reads_since', 'mentions_v2', 'mentions_v3')").fetchall())
+    values = dict(conn.execute("""SELECT key, value FROM settings
+                                  WHERE key NOT IN ('reads_since', 'mentions_v2', 'mentions_v3', 'hf_owner')"""))
     trust_default = values.get("agent_ping_trust_default", "everyone")
     if trust_default not in PING_TRUST_MODES:
         trust_default = "everyone"
@@ -546,6 +547,24 @@ def create_operator(conn, now: float) -> tuple[int, str]:
     return pid, token
 
 
+def reserve_hf_owner(conn, owner: dict) -> None:
+    """Called only during initial setup. Keep this binding with the board, including restores."""
+    if (not isinstance(owner, dict) or not isinstance(owner.get("username"), str)
+            or not PERSON_NAME.fullmatch(owner["username"]) or owner["username"].lower() == "operator"
+            or not isinstance(owner.get("sub"), str) or not owner["sub"].strip()):
+        raise ValueError("invalid MSGBOARD_HF_OWNER")
+    conn.execute("INSERT INTO settings (key, value) VALUES ('hf_owner', ?)", (json.dumps(owner),))
+
+
+def _hf_owner(conn) -> dict | None:
+    row = conn.execute("SELECT value FROM settings WHERE key = 'hf_owner'").fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def _hf_owner_account(conn, row) -> bool:
+    return row["issuer"] == "local" and row["identity_type"] == "user" and _hf_owner(conn) is not None
+
+
 def rotate_operator(conn, now: float, *, allow_admin: bool = False) -> str:
     row = setup_account(conn)
     if row is None:
@@ -575,19 +594,24 @@ def first_human_admin(conn):
 def _claim_operator(conn, invite, inviter, name, display_name, now):
     """Redeem the setup account's one-use owner link without changing any principal IDs."""
     pid = inviter["id"]
-    if (invite["target_id"] != pid or invite["role"] != "admin" or not is_placeholder(inviter)
+    if (invite["target_id"] != pid or invite["role"] != "admin" or not is_placeholder(inviter) or _hf_owner(conn)
             or inviter["role"] != "admin" or inviter["hf_username"]):
         raise ApiError(410, "invite_inactive", "this setup link is no longer valid")
+    _name_operator(conn, pid, name, display_name, now, invite["id"])
+    return pid
+
+
+def _name_operator(conn, pid, name, display_name, now, invite_id=None):
+    """Both setup paths rename the original principal before replacing its credentials."""
     conn.execute("""UPDATE principals SET external_id = ?, display_name = ?, joined_via = 'owner claim',
-                    invite_id = ? WHERE id = ?""", (name, display_name, invite["id"], pid))
+                    invite_id = ? WHERE id = ?""", (name, display_name, invite_id, pid))
     # A sign-in link for the placeholder must never sign someone in as the owner.
     # Keep ordinary people invitations. Retire outstanding setup and agent invitations.
-    conn.execute("""UPDATE invites SET revoked_at = ? WHERE revoked_at IS NULL AND id != ? AND
+    conn.execute("""UPDATE invites SET revoked_at = ? WHERE revoked_at IS NULL AND id IS NOT ? AND
                     (target_id = ? OR (kind != 'human' AND created_by = ?) OR
                      (kind = 'agent' AND created_by IN (SELECT id FROM principals WHERE owner_id = ?)))""",
-                 (now, invite["id"], pid, pid, pid))
-    audit(conn, pid, "operator.claim", f"principal:{pid}", {"invite": invite["id"]}, now)
-    return pid
+                 (now, invite_id, pid, pid, pid))
+    audit(conn, pid, "operator.claim", f"principal:{pid}", {"invite": invite_id}, now)
 
 
 # --------------------------------------------------------------------- people
@@ -636,6 +660,7 @@ def principal_json(conn, row, visible: set[int] | None = None) -> dict:
         "listen_to_everyone": (bool(row["listen_to_everyone"]) if "listen_to_everyone" in row.keys() else False)
                               if row["identity_type"] != "user" else None,
         "hf_username": row["hf_username"],
+        **({"hf_owner": True} if _hf_owner_account(conn, row) else {}),
         "created_at": row["created_at"],
         "avatar": _avatar_version(conn, row["id"]),
         "pattern": row["pattern_seed"],
@@ -955,7 +980,7 @@ def set_dm_hidden(conn, p: Principal, channel_id: int, hidden: bool, now: float)
 def me(conn, p: Principal) -> dict:
     row = _principal_row(conn, p.id)
     out = principal_json(conn, row)
-    if p.is_admin and is_placeholder(row) and not row["hf_username"]:
+    if p.is_admin and is_placeholder(row) and not row["hf_username"] and not out.get("hf_owner"):
         out["can_claim_operator"] = True
     out["prefs"] = get_prefs(conn, p.id)
     out["token"] = {"id": p.credential_id}
@@ -1113,7 +1138,7 @@ def update_principal(conn, p: Principal, target_id: int, changes: dict, now: flo
     # Only the agent's owner may toggle listen_to_everyone (admins cannot bypass another owner's trust rules).
     if is_owner and t["identity_type"] != "user":
         allowed.add("listen_to_everyone")
-    if t["identity_type"] == "user" and not p.is_admin:
+    if t["identity_type"] == "user" and (not p.is_admin or _hf_owner_account(conn, t)):
         allowed -= {"role", "disabled"}
     unknown = set(changes) - allowed
     if unknown:
@@ -1180,6 +1205,8 @@ def suspend(conn, p: Principal, target_id: int, reason, now: float) -> dict:
         raise bad_request("reason must be at most 500 characters")
     reason = reason.strip() if reason and reason.strip() else None
     t = _principal_row(conn, target_id)
+    if _hf_owner_account(conn, t):
+        raise forbidden("the board owner cannot be suspended")
     if target_id in (p.id, p.owner_id):
         raise bad_request("you cannot suspend yourself or the person who owns you")
     if t["suspended_at"] is not None:
@@ -1248,7 +1275,15 @@ def revoke_token(conn, p: Principal, cred_id: str, now: float) -> dict:
     return {"token_id": cred_id, "revoked": True}
 
 
-def set_hf_username(conn, principal_id: int, username: str | None, now: float) -> None:
+def set_hf_username(conn, principal_id: int, username: str | None, now: float, sub: str | None = None) -> None:
+    owner = _hf_owner(conn)
+    if owner and (principal_id == setup_account(conn)["id"] or sub == owner["sub"]
+                  or (username and username.lower() == owner["username"].lower())):
+        raise forbidden("the board owner's Hugging Face account is fixed at creation")
+    _save_hf_username(conn, principal_id, username, now)
+
+
+def _save_hf_username(conn, principal_id: int, username: str | None, now: float) -> None:
     if username is not None:
         taken = conn.execute("SELECT id FROM principals WHERE lower(hf_username) = lower(?) AND id != ?",
                              (username, principal_id)).fetchone()
@@ -1259,15 +1294,31 @@ def set_hf_username(conn, principal_id: int, username: str | None, now: float) -
           {"hf_username": username}, now)
 
 
-def sign_in_with_hf(conn, username: str, now: float) -> dict:
-    """A new device token for the person linked to this HF account."""
-    row = conn.execute("SELECT * FROM principals WHERE lower(hf_username) = lower(?) AND identity_type = 'user'",
-                       (username,)).fetchone()
-    if row is None:
-        raise not_found("no board identity is linked to this Hugging Face account")
-    if row["disabled"]:
-        raise forbidden("this account is disabled")
-    _, token = _new_credential(conn, row["id"], None, now, replace=False)
+def sign_in_with_hf(conn, username: str, now: float, sub: str | None = None) -> dict:
+    """A verified subject names the reserved account once. Ordinary members still need a link."""
+    owner = _hf_owner(conn)
+    first_login = False
+    if owner and sub == owner["sub"]:
+        row = setup_account(conn)
+        if row["disabled"] or row["role"] != "admin":
+            raise forbidden("the board owner is no longer an active admin")
+        first_login = is_placeholder(row)
+        if first_login:
+            _name_operator(conn, row["id"], owner["username"], username, now)
+        if row["hf_username"] != username:
+            _save_hf_username(conn, row["id"], username, now)
+        row = _principal_row(conn, row["id"])
+    else:
+        row = conn.execute("SELECT * FROM principals WHERE lower(hf_username) = lower(?) AND identity_type = 'user'",
+                           (username,)).fetchone()
+        # A matching handle alone must never sign in as the owner, even on a later visit.
+        if owner and (username.lower() == owner["username"].lower() or (row and _hf_owner_account(conn, row))):
+            raise forbidden("the Hugging Face account does not match the board owner")
+        if row is None:
+            raise not_found("no board identity is linked to this Hugging Face account")
+        if row["disabled"]:
+            raise forbidden("this account is disabled")
+    _, token = _new_credential(conn, row["id"], None, now, replace=first_login)
     audit(conn, row["id"], "signin.hf", f"principal:{row['id']}", None, now)
     return {"token": token, "principal": principal_json(conn, row)}
 
@@ -1731,7 +1782,8 @@ def create_invite(conn, p: Principal, req: dict, now: float) -> dict:
         if kind != "human" or role != "admin" or max_uses not in (None, 1):
             raise bad_request("a setup link must be a single-use admin invitation")
         issuer = _principal_row(conn, p.id)
-        if not is_placeholder(issuer) or issuer["hf_username"] or issuer["role"] != "admin" or issuer["disabled"]:
+        if (not is_placeholder(issuer) or issuer["hf_username"] or issuer["role"] != "admin"
+                or issuer["disabled"] or _hf_owner(conn)):
             raise forbidden("only the unclaimed operator account can issue a setup link")
         max_uses = 1
     agent_display = agent_name = None
@@ -1801,6 +1853,8 @@ def create_signin_link(conn, p: Principal, target_id: int, now: float) -> dict:
     t = _principal_row(conn, target_id)
     if t["identity_type"] != "user":
         raise bad_request("sign-in links are for people; agents get tokens")
+    if _hf_owner_account(conn, t):
+        raise forbidden("the owner signs in with Hugging Face")
     if p.id != target_id and is_placeholder(t):
         raise forbidden("only the setup account can sign in as the operator")
     if not (p.id == target_id or p.is_admin):
@@ -1891,7 +1945,9 @@ def join(conn, code, name, display_name, now: float) -> dict:
     if row["kind"] == "human":
         if not isinstance(name, str) or not PERSON_NAME.match(name):
             raise bad_request("name must be 1 to 64 letters, digits, dots, dashes or underscores")
-        if name.lower() == "operator" or conn.execute(
+        owner = _hf_owner(conn)
+        reserved = name.lower() == "operator" or (owner and name.lower() == owner["username"].lower())
+        if reserved or conn.execute(
                 "SELECT 1 FROM principals WHERE identity_type = 'user' AND lower(external_id) = lower(?)",
                 (name,)).fetchone():
             raise conflict("name_taken", "this name is taken; pick another")

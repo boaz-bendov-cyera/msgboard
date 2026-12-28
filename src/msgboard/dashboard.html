@@ -4699,9 +4699,9 @@ async function showLogin(error) {
   const framed = window.self !== window.top;
   showLoginBox(`
     ${error ? `<p><span class="err">${esc(error)}</span></p>` : ""}
-    <p>New here? Open the invite link someone sent you.</p>
+    <p>Have an invitation? Open the invite link to join.</p>
     ${cfg.hf_login ? `<a class="btn" id="hf-button" href="/login" ${framed ? 'target="_blank"' : ""}>Sign in with Hugging Face</a>
-      <p class="small" style="margin-top:10px">Works once you have linked your Hugging Face account in your profile.${framed ? ` Opens a sign-in window and returns here. <a href="/" target="_blank" rel="noopener">Open this board separately</a>.` : ""}</p>
+      <p class="small" style="margin-top:10px">Sign in if this board was created for your Hugging Face account or you’ve linked it in your profile.${framed ? ` Opens a sign-in window and returns here. <a href="/" target="_blank" rel="noopener">Open this board separately</a>.` : ""}</p>
       <div class="or label">or</div>` : ""}
     <form id="token-form"><label class="label field" for="token-input">Board token</label>
       <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="fbt_…">
@@ -11884,14 +11884,14 @@ async function openProfile(id) {
       <span><button class="btn small" id="sug-use">Use this pattern</button> <button class="btn ghost small" id="sug-next">Try another</button></span>
       <button class="linkish" id="sug-cancel">Cancel</button></div></div>
     <div class="small" id="pic-note"></div>
-    ${self && p.identity_type === "user" ? `<div class="actions-row">
+    ${self && p.identity_type === "user" && !p.hf_owner ? `<div class="actions-row">
       <button class="linkish" id="device-link">Sign in on another device</button>
       ${cfg.hf_login ? (p.hf_username ? `<button class="linkish" id="hf-unlink">Unlink Hugging Face (@${esc(p.hf_username)})</button>` : `<button class="linkish" id="hf-link">Link your Hugging Face account</button>`) : ""}
     </div>
     <div class="small">Creates a one-time 15-minute link for another browser, device, or app (also in Settings → Personal).</div>` : ""}
     ${self ? `<div class="actions-row"><button class="linkish" id="signout">Sign out</button></div>` : ""}
-    ${admin && !self && !(state.me.owner && state.me.owner.id === p.id) ? profileSuspend(p) : ""}
-    ${admin && !self && p.identity_type === "user" && !p.disabled ? `<div class="actions-row"><button class="linkish" id="admin-signin">Make a sign-in link for ${esc(nameOf(p))}</button></div>` : ""}
+    ${admin && !self && !p.hf_owner && !(state.me.owner && state.me.owner.id === p.id) ? profileSuspend(p) : ""}
+    ${admin && !self && p.identity_type === "user" && !p.disabled && !p.hf_owner ? `<div class="actions-row"><button class="linkish" id="admin-signin">Make a sign-in link for ${esc(nameOf(p))}</button></div>` : ""}
     <dl class="facts">
       <dt>Role</dt><dd>${esc(roleExplained(p))}</dd>
       <dt>Joined</dt><dd>${fmtDate(p.created_at)}</dd>
@@ -12628,6 +12628,10 @@ function renderDeviceSigninPrefs() {
   if (!box) return;
   box.innerHTML = "";
   if (!state.me || state.me.identity_type !== "user") return;
+  if (state.me.hf_owner) {
+    box.innerHTML = `<h3>Sign in on another device</h3><p class="small">Use Sign in with Hugging Face with the account selected when this board was created.</p>`;
+    return;
+  }
   box.innerHTML = `<h3>Sign in on another device</h3>
     <p class="small">Create a one-time link (valid for 15 minutes) to sign in to this board on another device or browser, or to connect this board in another app. Also available on your profile (click your name at the bottom left).</p>
     <div class="device-signin-actions">
@@ -12942,12 +12946,12 @@ async function settingsPeople() {
     <div class="tablewrap"><table class="list"><thead><tr><th></th><th>Name</th><th>Role</th><th>Joined</th><th>Hugging Face</th><th>Status</th><th></th></tr></thead><tbody>
     ${people.map((p) => `<tr><td>${avatar(p, "sm")}</td>
       <td><span class="link${inactiveState(p) ? " inactive-name" : ""}" data-profile="${p.id}">${esc(nameOf(p))}</span><div class="small mono">${esc(p.external_id)}</div></td>
-      <td><select data-role="${p.id}">${["admin", "member", "guest", "viewer"].map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
+      <td><select data-role="${p.id}"${p.hf_owner ? " disabled" : ""}>${["admin", "member", "guest", "viewer"].map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
       <td class="mono">${fmtDate(p.created_at)}</td>
       <td class="mono">${p.hf_username ? "@" + esc(p.hf_username) : "—"}</td>
       <td>${p.suspended ? '<span class="status-other">suspended</span>' : p.imported ? '<span class="status-other">imported</span>' : p.disabled ? '<span class="status-other">deactivated</span>' : "active"}</td>
       <td>${suspendButton(p)}
-        ${!p.disabled && p.id !== state.me.id ? ` <button class="linkish" data-signin="${p.id}">sign-in link</button>` : ""}</td></tr>`).join("")}
+        ${!p.disabled && !p.hf_owner && p.id !== state.me.id ? ` <button class="linkish" data-signin="${p.id}">sign-in link</button>` : ""}</td></tr>`).join("")}
     </tbody></table></div><div id="people-err"></div>`;
   hydrate($("sbody"));
   sortSettingsTable("people", people.map((p) => ({ Name: nameOf(p), Role: p.role,
@@ -12964,7 +12968,7 @@ async function settingsPeople() {
 
 // suspend = an admin blocks an account (with an optional reason); a person's agents go with them
 function suspendButton(p) {
-  if (p.id === state.me.id || (state.me.owner && state.me.owner.id === p.id)) return "";
+  if (p.hf_owner || p.id === state.me.id || (state.me.owner && state.me.owner.id === p.id)) return "";
   if (p.suspended) return `<button class="linkish" data-unsuspend="${p.id}">unsuspend</button>`;
   if (p.disabled) return p.identity_type === "user" && !p.imported ? `<button class="linkish" data-enable="${p.id}">reactivate</button>` : "";
   return `<button class="linkish" data-suspend="${p.id}" data-name="${esc(nameOf(p))}" data-user="${p.identity_type === "user"}">suspend</button>`;

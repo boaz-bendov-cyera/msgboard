@@ -3,19 +3,22 @@ from __future__ import annotations
 import json
 import time
 from argparse import Namespace
+from contextlib import contextmanager
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from msgboard.auth import new_token
 from msgboard.cli import cmd_init
 from msgboard.config import OPERATOR_TOKEN_FILE
 from msgboard.server import Board, create_app
 from msgboard.space import accounts
+from msgboard.space.app import ensure_board
 
-USERS = {"code-alice": {"preferred_username": "alice-hf", "name": "Alice A"},
-         "code-bob": {"preferred_username": "bob-hf", "name": "Bob B"}}
+USERS = {"code-alice": {"preferred_username": "alice-hf", "name": "Alice A", "sub": "user-a"},
+         "code-bob": {"preferred_username": "bob-hf", "name": "Bob B", "sub": "user-b"}}
 
 
 def fake_provider(request: httpx.Request) -> httpx.Response:
@@ -39,14 +42,12 @@ PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001
                     "0000050001e226059b0000000049454e44ae426082")
 
 
-@pytest.fixture
-def space(tmp_path, monkeypatch):
+@contextmanager
+def running_space(tmp_path, monkeypatch, operator):
     monkeypatch.setenv("OAUTH_CLIENT_ID", "cid")
     monkeypatch.setenv("OAUTH_CLIENT_SECRET", "secret")
     monkeypatch.setenv("SPACE_HOST", "example.hf.space")
     monkeypatch.setattr(accounts, "_transport", httpx.MockTransport(fake_provider))
-    assert cmd_init(Namespace(data_dir=str(tmp_path))) == 0
-    operator = (tmp_path / OPERATOR_TOKEN_FILE).read_text().strip()
     board = Board(tmp_path)
     app = create_app(board)
     accounts.install(app, board)
@@ -54,6 +55,13 @@ def space(tmp_path, monkeypatch):
         client.operator = operator
         yield client
     board.close()
+
+
+@pytest.fixture
+def space(tmp_path, monkeypatch):
+    assert cmd_init(Namespace(data_dir=str(tmp_path))) == 0
+    with running_space(tmp_path, monkeypatch, (tmp_path / OPERATOR_TOKEN_FILE).read_text().strip()) as client:
+        yield client
 
 
 def oauth(client, start_url, code):
@@ -70,6 +78,87 @@ def join_person(client, name):
     h = {"X-Msgboard-Token": client.operator}
     code = client.post("/v1/invites", headers=h, json={"kind": "human"}).json()["code"]
     return client.post("/v1/join", json={"code": code, "name": name}).json()
+
+
+def test_reserved_owner_signs_in_without_an_invite_and_keeps_the_setup_account(tmp_path, monkeypatch):
+    operator = new_token()[1]
+    monkeypatch.setenv("MSGBOARD_HF_OWNER", json.dumps({"username": "alice-hf", "sub": "user-a"}))
+    ensure_board(tmp_path, operator)
+    h = {"X-Msgboard-Token": operator}
+
+    def login(code):
+        return oauth(client, client.get("/login").headers["location"], code)
+
+    # A changed setting cannot retarget even an unclaimed board.
+    monkeypatch.setenv("MSGBOARD_HF_OWNER", json.dumps({"username": "bob-hf", "sub": "user-b"}))
+    ensure_board(tmp_path, operator)
+    with running_space(tmp_path, monkeypatch, operator) as client:
+        setup = client.get("/v1/me", headers=h).json()
+        pid = setup["id"]
+        assert setup["hf_owner"] and not setup.get("can_claim_operator")
+        assert client.post("/v1/invites", headers=h, json={
+            "kind": "human", "role": "admin", "claim_operator": True}).status_code == 403
+        assert client.post(f"/v1/principals/{pid}/signin-link", headers=h).status_code == 403
+        assert login("code-bob").status_code == 404
+        monkeypatch.setitem(USERS, "no-id", {"preferred_username": "alice-hf"})
+        monkeypatch.setitem(USERS, "wrong-id", {"preferred_username": "ALICE-HF", "sub": "user-b"})
+        for code in ("no-id", "wrong-id"):
+            assert login(code).status_code == 403
+        assert client.get("/v1/invites", headers=h).json()["invites"] == []
+        code = client.post("/v1/invites", headers=h, json={"kind": "agent"}).json()["code"]
+        agent = client.post("/v1/join", json={"code": code, "name": "helper"}).json()
+        agent_h = {"X-Msgboard-Token": agent["token"]}
+        assert client.get("/v1/me", headers=agent_h).json()["owner"]["id"] == pid
+
+        first = {"X-Msgboard-Token": token_from(login("code-alice"))}
+        me = client.get("/v1/me", headers=first).json()
+        assert (me["id"], me["role"], me["external_id"], me["hf_username"]) == (pid, "admin", "alice-hf", "alice-hf")
+        assert client.get("/v1/me", headers=h).status_code == 401
+        assert client.get("/v1/me", headers=agent_h).json()["owner"]["id"] == pid
+        assert client.delete("/v1/me/hf-link", headers=first).status_code == 403
+        assert login("wrong-id").status_code == 403
+        people = client.get("/v1/principals", headers=first).json()["principals"]
+        assert [p["id"] for p in people if p["identity_type"] == "user"] == [pid]
+
+    replacement = new_token()[1]
+    monkeypatch.delenv("MSGBOARD_HF_OWNER")
+    ensure_board(tmp_path, replacement)
+    with running_space(tmp_path, monkeypatch, replacement) as client:
+        assert client.get("/v1/me", headers={"X-Msgboard-Token": replacement}).status_code == 401
+        monkeypatch.setitem(USERS, "renamed", {"preferred_username": "new-alice", "sub": "user-a"})
+        proof, url = embed_attempt(client)
+        assert oauth(client, url, "renamed").status_code == 200
+        result = client.post("/login/embed/result", headers={"Origin": "https://example.hf.space"},
+                             json={"capability": proof}).json()["result"]
+        assert result["principal"]["id"] == pid
+        assert client.get("/v1/me", headers=first).json()["hf_username"] == "new-alice"
+        assert client.get("/v1/me", headers=agent_h).json()["owner"]["id"] == pid
+        monkeypatch.setitem(USERS, "reused-name", {"preferred_username": "new-alice", "sub": "user-b"})
+        assert login("reused-name").status_code == 403
+
+
+def test_owner_reservation_cannot_be_claimed_through_a_member_invite_or_profile(tmp_path, monkeypatch):
+    operator = new_token()[1]
+    monkeypatch.setenv("MSGBOARD_HF_OWNER", json.dumps({"username": "alice-hf", "sub": "user-a"}))
+    ensure_board(tmp_path, operator)
+    with running_space(tmp_path, monkeypatch, operator) as client:
+        code = person_invite(client, role="admin")
+        assert client.post("/v1/join", json={"code": code, "name": "Alice-HF"}).status_code == 409
+        member = client.post("/v1/join", json={"code": code, "name": "member"}).json()
+        for token, provider in ((member["token"], "code-alice"), (operator, "code-bob")):
+            start = client.post("/v1/me/hf-link", headers={"X-Msgboard-Token": token}).json()["url"]
+            assert oauth(client, start, provider).status_code == 403
+        incoming = person_invite(client, max_uses=1)
+        page = oauth(client, client.get("/login?invite=" + incoming).headers["location"], "code-alice")
+        me = client.get("/v1/me", headers={"X-Msgboard-Token": token_from(page)}).json()
+        assert me["hf_owner"] and me["role"] == "admin"
+        assert client.get("/v1/join/" + incoming).json()["status"] == "active"
+        other = {"X-Msgboard-Token": member["token"]}
+        target = f"/v1/principals/{me['id']}"
+        for change in ({"role": "member"}, {"disabled": True}):
+            assert client.patch(target, headers=other, json=change).status_code == 403
+        for action in ("/suspend", "/signin-link"):
+            assert client.post(target + action, headers=other).status_code == 403
 
 
 def test_hf_sign_in_needs_a_linked_account(space):
