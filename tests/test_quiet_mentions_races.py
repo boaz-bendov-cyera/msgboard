@@ -154,7 +154,12 @@ def test_visible_search_results_repaint_when_directory_changes(env, browser):
     _, token, reader = env.human('reader')
     service_id, _, sender = env.agent('announcer', identity_type='system')
     dm = reader.open_dm(service_id['id'])
-    message = sender.post(dm['id'], 'needle @brand-new')
+    root = sender.post(dm['id'], 'Planning')
+    with env.http(token) as client:
+        response = client.post(f"/channels/{dm['id']}/messages", headers={'Idempotency-Key': 'planning'},
+                               json={'spin_off_from': root['id'], 'title': 'Project notes', 'body': 'needle @brand-new'})
+        assert response.status_code == 201
+        message = response.json()
     context, page = start(browser, token)
     page.goto(env.url + '/#' + dm['name'])
     pw.expect(page.locator(f'#messages .msg[data-mid="{message["id"]}"]')).to_contain_text('@brand-new')
@@ -165,20 +170,15 @@ def test_visible_search_results_repaint_when_directory_changes(env, browser):
     search.press('Enter')
     displayed = page.locator(f'#search-results .sres[data-mid="{message["id"]}"]')
     pw.expect(displayed).to_contain_text('@brand-new')
+    title = displayed.locator('.spin-title')
+    pw.expect(title).to_have_text('Project notes')
     assert displayed.locator('.mention.quiet').count() == 0
     newcomer_id, _, _ = env.human('brand-new', display_name='Brand New')
     with page.expect_response(lambda r: r.url.endswith('/v1/principals')) as fresh:
         page.clock.fast_forward(31000)
     assert newcomer_id['id'] in [p['id'] for p in fresh.value.json()['principals']]
-    settle(page)
-    after_refresh = displayed.locator('.mention.quiet').count()
-    # An ordinary repeat of the exact same search isolates repaint from matching.
+    pw.expect(displayed.locator('.mention.quiet')).to_have_count(1)
+    pw.expect(title).to_have_text('Project notes')
     search.press('Enter')
     pw.expect(displayed.locator('.mention.quiet')).to_have_count(1)
-    record('search-refresh', {
-        'refreshed_directory_contains_newcomer': True,
-        'quiet_chips_after_directory_refresh': after_refresh,
-        'quiet_chips_after_repeating_same_search': displayed.locator('.mention.quiet').count(),
-    }, page)
-    assert after_refresh == 1, 'Directory updates must repaint an already-visible search result.'
     context.close()

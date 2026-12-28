@@ -12539,7 +12539,7 @@ function repaintSearchBodies() {
   box.querySelectorAll(".sres[data-mid]").forEach((el) => {
     const m = state.searchShown.get(Number(el.dataset.mid)), body = el.querySelector(".body");
     if (!m || !body) return;
-    body.innerHTML = renderBody(m.body, m.mentions || []);
+    body.innerHTML = messagePreview(m);
     highlight(body, state.searchTerms || []);
   });
   hydrate(box);
