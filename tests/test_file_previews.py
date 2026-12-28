@@ -35,7 +35,7 @@ def browser():
 def open_page(browser, env, token, *, markdown=True, phone=False):
     ctx = browser.new_context(viewport={"width": 390 if phone else 1280, "height": 844},
                               is_mobile=phone, has_touch=phone)
-    ctx.add_init_script("localStorage.setItem('msgboard:token', " + json.dumps(token) + ")")
+    ctx.add_init_script("if (window === window.top) localStorage.setItem('msgboard:token', " + json.dumps(token) + ")")
     page = ctx.new_page()
     if markdown:
         _serve_pinned_cdn(page)
@@ -179,7 +179,7 @@ def test_audio_native_play_seek_cleanup_and_late_links(env, browser, tmp_path):
     ctx.close()
 
 
-def test_message_image_gallery_stays_in_display_order_and_in_one_message(env, browser):
+def test_media_gallery_spans_one_thread_in_display_order(env, browser):
     _, token, person = env.human("reader")
     channel = person.create_channel("previews")
     image = b'<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600"><rect width="1000" height="600" fill="#468"/></svg>'
@@ -196,22 +196,30 @@ def test_message_image_gallery_stays_in_display_order_and_in_one_message(env, br
         attachments=[notes["id"], inline["id"], attached["id"]],
     )
     person.post(channel["id"], "![Neighbor](/v1/storage/reader/neighbor.svg)")
-    person.post(channel["id"], "Reply", reply_to=message["id"])
+    person.storage_put("follow-up.svg", image, content_type="image/svg+xml")
+    voice = io.BytesIO()
+    with wave.open(voice, "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", ""))
+        wav.writeframes(bytes(16000))
+    person.storage_put("voice", voice.getvalue(), content_type="audio/wav")
+    reply = person.post(channel["id"], "[Recording](/v1/storage/reader/voice)", reply_to=message["id"])
+    person.post(channel["id"], "![Later](/v1/storage/reader/follow-up.svg)", reply_to=reply["id"])
 
     ctx, page = open_page(browser, env, token)
     gallery = page.locator("#messages .msg", has_text="Gallery")
     preview = page.get_by_role("dialog", name="Attachment preview")
-    prev = preview.get_by_role("button", name="Previous image")
-    next_image = preview.get_by_role("button", name="Next image")
+    prev = preview.get_by_role("button", name="Previous media item")
+    next_image = preview.get_by_role("button", name="Next media item")
 
     def expect_image(name):
         pw.expect(preview.get_by_role("img", name=name, exact=True)).to_have_js_property("naturalWidth", 1000)
 
     gallery.get_by_role("img", name="Overview", exact=True).click()
     expect_image("overview.svg")
+    pw.expect(preview.get_by_text("1 of 5", exact=True)).to_be_visible()
     page.keyboard.press("ArrowRight")
     expect_image("detail.svg")
-    pw.expect(preview.get_by_text("2 of 3", exact=True)).to_be_visible()
+    pw.expect(preview.get_by_text("2 of 5", exact=True)).to_be_visible()
     left, right = prev.bounding_box(), next_image.bounding_box()
     image_box = preview.get_by_role("img", name="detail.svg", exact=True).bounding_box()
     assert left["x"] < image_box["x"] + image_box["width"] / 2 < right["x"]
@@ -229,8 +237,17 @@ def test_message_image_gallery_stays_in_display_order_and_in_one_message(env, br
     assert next_image.bounding_box() == right
     next_image.click()
     expect_image("result.svg")
+    next_image.click()
+    pw.expect(preview.locator("audio")).to_be_visible()
+    pw.expect(preview.get_by_text("4 of 5", exact=True)).to_be_visible()
+    preview.get_by_role("button", name="Next file").click()
+    expect_image("follow-up.svg")
     pw.expect(next_image).to_be_disabled()
     page.keyboard.press("ArrowRight")
+    expect_image("follow-up.svg")
+    page.keyboard.press("ArrowLeft")
+    pw.expect(preview.locator("audio")).to_be_visible()
+    page.keyboard.press("ArrowLeft")
     expect_image("result.svg")
     page.keyboard.press("ArrowLeft")
     expect_image("detail.svg")
@@ -242,7 +259,7 @@ def test_message_image_gallery_stays_in_display_order_and_in_one_message(env, br
 
     gallery.get_by_role("img", name="result.svg", exact=True).click()
     expect_image("result.svg")
-    pw.expect(preview.get_by_text("3 of 3", exact=True)).to_be_visible()
+    pw.expect(preview.get_by_text("3 of 5", exact=True)).to_be_visible()
     prev.click()
     expect_image("detail.svg")
     page.keyboard.press("Escape")
@@ -260,10 +277,19 @@ def test_message_image_gallery_stays_in_display_order_and_in_one_message(env, br
     pw.expect(preview).to_contain_text("This file is not available.")
     page.keyboard.press("Escape")
 
-    gallery.get_by_text("1 reply", exact=True).click()
+    gallery.get_by_text("2 replies", exact=True).click()
     thread = page.locator("#panel")
+    thread.locator('[data-board-file="storage:reader/voice"]').click()
+    pw.expect(preview.get_by_text("4 of 5", exact=True)).to_be_visible()
+    page.keyboard.press("ArrowLeft")
+    expect_image("result.svg")
+    page.keyboard.press("Escape")
+    thread.get_by_role("img", name="Later", exact=True).click()
+    pw.expect(preview.get_by_text("5 of 5", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
     thread.get_by_role("img", name="result.svg", exact=True).click()
     expect_image("result.svg")
+    pw.expect(preview.get_by_text("3 of 5", exact=True)).to_be_visible()
     assert preview.bounding_box()["width"] <= thread.bounding_box()["x"] + 1
     page.keyboard.press("ArrowLeft")
     expect_image("detail.svg")
@@ -279,16 +305,102 @@ def test_message_image_gallery_stays_in_display_order_and_in_one_message(env, br
     ctx, phone = open_page(browser, env, token, phone=True)
     phone.get_by_role("img", name="Overview", exact=True).tap()
     preview = phone.get_by_role("dialog", name="Attachment preview")
-    next_image = preview.get_by_role("button", name="Next image")
+    next_image = preview.get_by_role("button", name="Next media item")
     pw.expect(next_image).to_be_in_viewport(ratio=1)
     next_image.tap()
     expect_image("detail.svg")
-    pw.expect(preview.get_by_text("2 of 3", exact=True)).to_be_visible()
-    prev = preview.get_by_role("button", name="Previous image")
+    pw.expect(preview.get_by_text("2 of 5", exact=True)).to_be_visible()
+    prev = preview.get_by_role("button", name="Previous media item")
     pw.expect(prev).to_be_in_viewport(ratio=1)
     person.storage_delete("overview.svg")
     prev.tap()
     pw.expect(preview).to_contain_text("This file is not available.")
     next_image.tap()
     expect_image("detail.svg")
+    ctx.close()
+
+
+def test_html_preview_50mb_limit_source_cap_and_sandbox(env, browser):
+    _, token, person = env.human("html-reader")
+    channel = person.create_channel("previews")
+    small_html = (
+        "<!doctype html><body><h1 id='title'>Café — ready</h1><p id='sandbox-out'>pending</p>"
+        "<script>"
+        "let blocked = false; try { void window.parent.localStorage.getItem('msgboard:token'); } catch (e) { blocked = true; }"
+        "document.getElementById('sandbox-out').textContent = window.origin + ':' + blocked;"
+        "</script></body>"
+    ).encode("utf-8")
+    pad = "<!-- " + ("x" * 100) + " -->\n"
+    large_html = (
+        "<!doctype html><body><h1 id='big'>Large report</h1>"
+        + (pad * 25000)
+        + "</body>"
+    ).encode("utf-8")
+    assert 2 * 1024 * 1024 < len(large_html) < 50 * 1024 * 1024
+    large_txt = (b"a" * (2 * 1024 * 1024 + 1024))
+
+    person.storage_put("small.html", small_html, content_type="text/html")
+    person.storage_put("large.html", large_html, content_type="text/html")
+    person.storage_put("huge.html", b"<!doctype html><body>huge</body>", content_type="text/html")
+    person.storage_put("large.txt", large_txt, content_type="text/plain")
+    person.post(
+        channel["id"],
+        "[Small](/v1/storage/html-reader/small.html) · "
+        "[Large](/v1/storage/html-reader/large.html) · "
+        "[Huge](/v1/storage/html-reader/huge.html) · "
+        "[Text](/v1/storage/html-reader/large.txt)",
+    )
+
+    ctx, page = open_page(browser, env, token, markdown=False)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+
+    # 1. Small HTML renders in an opaque-origin sandboxed blob iframe with UTF-8 and working Source tab.
+    page.locator('#messages [data-board-file="storage:html-reader/small.html"]').click()
+    iframe = page.locator('#v-body iframe[title="HTML preview"]')
+    pw.expect(iframe).to_be_visible()
+    pw.expect(iframe).to_have_attribute("sandbox", "allow-scripts")
+    assert iframe.get_attribute("src", timeout=5000).startswith("blob:")
+    frame = page.frame_locator('#v-body iframe[title="HTML preview"]')
+    pw.expect(frame.locator("#title")).to_have_text("Café — ready")
+    pw.expect(frame.locator("#sandbox-out")).to_have_text("null:true")
+    page.locator('#v-tabs [data-view="source"]').click()
+    pw.expect(page.locator("#v-body .v-code")).to_contain_text("Café — ready")
+    page.locator('#v-tabs [data-view="render"]').click()
+    pw.expect(frame.locator("#title")).to_have_text("Café — ready")
+    page.locator("#v-close").click()
+
+    # 2. Large HTML (> 2 MB, <= 50 MB) renders preview, caps Source at 2 MB while keeping tabs to switch back.
+    page.locator('#messages [data-board-file="storage:html-reader/large.html"]').click()
+    pw.expect(iframe).to_be_visible()
+    pw.expect(frame.locator("#big")).to_have_text("Large report")
+    pw.expect(page.locator("#v-tabs")).to_be_visible()
+    page.locator('#v-tabs [data-view="source"]').click()
+    pw.expect(page.locator("#v-tabs")).to_be_visible()
+    pw.expect(page.locator('#v-tabs [data-view="source"]')).to_have_class("on")
+    pw.expect(page.locator("#v-body")).to_contain_text("Too large to view source")
+    pw.expect(page.locator("#v-body .v-code")).to_have_count(0)
+    page.locator('#v-tabs [data-view="render"]').click()
+    pw.expect(frame.locator("#big")).to_have_text("Large report")
+    page.locator("#v-close").click()
+
+    # 3. HTML above 50 MB is rejected before downloading the file bytes.
+    fetched_huge_bytes = []
+    page.route("**/v1/storage/html-reader/huge.html", lambda route: (fetched_huge_bytes.append(1), route.continue_()))
+    def fake_50mb_plus_one(route):
+        resp = route.fetch()
+        data = resp.json()
+        data["size"] = 50 * 1024 * 1024 + 1
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(data))
+    page.route("**/v1/storage/html-reader/huge.html?info=true", fake_50mb_plus_one)
+    page.locator('#messages [data-board-file="storage:html-reader/huge.html"]').click()
+    pw.expect(page.locator("#v-body")).to_contain_text("Too large to preview")
+    pw.expect(page.locator("#v-tabs")).to_be_hidden()
+    assert not fetched_huge_bytes
+    page.locator("#v-close").click()
+
+    # 4. Plain text stays capped at 2 MB.
+    page.locator('#messages [data-board-file="storage:html-reader/large.txt"]').click()
+    pw.expect(page.locator("#v-body")).to_contain_text("Too large to preview")
+    assert not errors
     ctx.close()

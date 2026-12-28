@@ -67,8 +67,7 @@ def cmd_init(args) -> int:
         if store.admin_exists(conn):
             note = "migrated" if before != version else "unchanged"
             print(f"Board already initialized in {data_dir} (schema v{version}, {note}).")
-            bootstrap = conn.execute("SELECT joined_via FROM principals WHERE issuer='local' AND external_id='operator'").fetchone()
-            if bootstrap[0] == "bootstrap retired":
+            if not store.is_placeholder(store.setup_account(conn)):
                 print("Bootstrap access is retired; sign in with a human administrator's account.")
                 return 0
             tmp_path = data_dir / (OPERATOR_TOKEN_FILE + ".tmp")
@@ -130,7 +129,7 @@ def cmd_rotate_operator(args) -> int:
             new_path.unlink()
         conn.execute("BEGIN IMMEDIATE")
         try:
-            token = store.rotate_operator(conn, time.time())
+            token = store.rotate_operator(conn, time.time(), allow_admin=bool(getattr(args, "allow_admin", False)))
             _write_secret_file(new_path, token)
             conn.execute("COMMIT")
         except RuntimeError as exc:
@@ -175,6 +174,8 @@ def _is_loopback(host: str) -> bool:
 def cmd_serve(args) -> int:
     from .server import AlreadyRunning, Board, NotInitialized
 
+    from .replicate import ReplicaDiverged
+
     data_dir = Path(args.data_dir).expanduser()
     _warn_fs(data_dir)
     replicator = None
@@ -182,6 +183,13 @@ def cmd_serve(args) -> int:
         from .replicate import Replicator, restore, store_from_url
 
         store = store_from_url(args.replica)
+        _wait_for_handover(store)
+        from .replicate import ReplicaDiverged, check_base
+        try:
+            check_base(store, data_dir)
+        except ReplicaDiverged as exc:
+            print(f"error: not resuming: {exc}", file=sys.stderr)
+            return 3  # hosts must not restart this automatically
         if not (data_dir / DB_NAME).exists():
             manifest = restore(store, data_dir)
             print(f"Restored {manifest['snapshot']} from replica." if manifest
@@ -192,6 +200,9 @@ def cmd_serve(args) -> int:
     except (NotInitialized, AlreadyRunning, dbmod.SchemaError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    except ReplicaDiverged as exc:
+        print(f"error: not resuming: {exc}", file=sys.stderr)
+        return 3
     if not _is_loopback(args.host):
         print(f"warning: listening on {args.host}. Tokens travel in plain HTTP; "
               "put HTTPS in front of this outside isolated local development.", file=sys.stderr)
@@ -231,10 +242,25 @@ def run_board(board, host: str, port: int, log_level: str = "info", app=None) ->
         print("Board stopped cleanly.", file=sys.stderr)
 
 
+def _wait_for_handover(store) -> None:
+    """Wait until a previous instance has pushed its final snapshot and released the replica.
+
+    A host that starts the next instance while the old one is stopping (for example
+    HF Spaces or an embedded sidecar) would otherwise restore before that final push, and the old
+    instance's release could overwrite the new one's lease, fencing it for its life.
+    """
+    from .replicate import wait_for_release
+
+    why = wait_for_release(store, stale_after=float(os.environ.get("MSGBOARD_LEASE_STALE_AFTER", "120")))
+    print(f"Replica handover: {why}.", file=sys.stderr)
+
+
 def cmd_restore(args) -> int:
     from .replicate import restore, store_from_url
 
-    manifest = restore(store_from_url(args.replica), Path(args.data_dir).expanduser())
+    store = store_from_url(args.replica)
+    _wait_for_handover(store)
+    manifest = restore(store, Path(args.data_dir).expanduser())
     if manifest is None:
         print("error: replica has no snapshot", file=sys.stderr)
         return 1
@@ -264,7 +290,7 @@ def cmd_deploy_space(args) -> int:
         # reactivate it; MSGBOARD_TOKEN can supply a current credential to --wait.
         operator = token_path.read_text().strip() if token_path.exists() else new_token()[1]
         result = deploy(space_id, operator_token=operator, bucket_id=args.bucket, private=args.private,
-                        title=args.title)
+                        title=args.title, owner=args.owner)
     except (DeployError, HfHubHTTPError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -274,7 +300,9 @@ def cmd_deploy_space(args) -> int:
     print(f"{'Created' if result.created else 'Updated'} the {'private' if result.private else 'public'} "
           f"Space {result.space_id} at {result.url}")
     print(f"Snapshots go to the private bucket {result.bucket_id}.")
-    print(f"Bootstrap token in {token_path} (mode 0600). After human-admin handover it stays retired.")
+    print(f"Bootstrap token in {token_path} (mode 0600). It expires when the owner claims the account.")
+    if args.owner:
+        print(f"Owner @{args.owner.removeprefix('@')} can sign in with Hugging Face without an invitation.")
     if args.wait is None:
         print("The Space is building; the board answers in a few minutes.")
         return 0
@@ -324,6 +352,9 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("rotate-operator-token", help="replace the operator token (local file access required)")
     p.add_argument("--data-dir", required=True)
+    p.add_argument("--allow-admin", action="store_true",
+                   help="when bootstrap is retired, issue a token for the first active human admin "
+                        "without revoking existing tokens")
     p.set_defaults(func=cmd_rotate_operator)
 
     p = sub.add_parser("demo", help="start a throwaway board and run two agents against it")
@@ -341,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
     visibility.add_argument("--public", dest="private", action="store_const", const=False,
                             help="make a new Space public; an existing Space keeps its visibility")
     p.add_argument("--title", default=None, help="the Space card's title (default: the Space's name)")
+    p.add_argument("--owner", metavar="HF_USERNAME", help="reserve a new board for this Hugging Face user")
     p.add_argument("--token-file", default=None,
                    help="operator token file, created (0600) if missing; "
                         "default ~/.config/msgboard/spaces/<namespace>/<name>/operator.token")
