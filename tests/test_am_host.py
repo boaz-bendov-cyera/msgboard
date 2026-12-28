@@ -164,7 +164,11 @@ def test_am_host_bridge_and_standalone_unchanged(env):
                 }""",
                 env.url,
             )
-            pw.expect(frame.locator("#ai-name")).to_be_visible()
+            # The launcher pastes this link into its own setup step and links many agents with it:
+            # a plain reusable link without a fixed name, not a one-use setup prompt.
+            pw.expect(frame.locator("#inv-create")).to_have_text("Create link")
+            pw.expect(frame.locator("#inv-uses")).to_have_value("")
+            pw.expect(frame.locator("#ai-name")).to_have_count(0)
 
             # Owned + linked agent shows host-labeled button + Preview button and sends am:open-session / am:preview.
             child.evaluate(f"openProfile({my_linked['id']})")
@@ -218,6 +222,30 @@ def test_am_host_bridge_and_standalone_unchanged(env):
             )
             pw.expect(frame.locator("#ch-title")).to_contain_text("my-linked")
             pw.expect(frame.locator("#composer")).to_be_visible()
+            assert len(dm_posts) == 1
+
+            # The host only NAMES its agents. Someone else's agent, even when the host lists it, gets no conversation.
+            page2.evaluate(
+                """([target, pid]) => {
+                  document.getElementById("f").contentWindow.postMessage({ type: "am:open-dm", principalId: pid }, target);
+                }""",
+                [env.url, other_agent["id"]],
+            )
+            pw.expect(frame.locator("#panel-scroll")).to_contain_text("other-agent")
+            assert len(dm_posts) == 1
+
+            # A conversation the person hid stays hidden: the host cannot bring it back.
+            hidden_id = child.evaluate(f"state.channels.find((c) => c.kind === 'dm' && dmPeer(c) && dmPeer(c).id === {my_linked['id']}).id")
+            child.evaluate(f"closePanel(); hideDm(state.channels.find((c) => c.id === {hidden_id}))")
+            child.wait_for_function(f"isDmHidden(state.channels.find((c) => c.id === {hidden_id}))")
+            page2.evaluate(
+                """([target, pid]) => {
+                  document.getElementById("f").contentWindow.postMessage({ type: "am:open-dm", principalId: pid }, target);
+                }""",
+                [env.url, my_linked["id"]],
+            )
+            pw.expect(frame.locator("#panel-scroll")).to_contain_text("my-linked")
+            assert child.evaluate(f"isDmHidden(state.channels.find((c) => c.id === {hidden_id})) && state.current !== {hidden_id}")
             assert len(dm_posts) == 1
 
             # Hiding #app (e.g. sign-out / 401 login screen) reports am:switch-visible=false.

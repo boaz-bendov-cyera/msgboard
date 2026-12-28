@@ -7,6 +7,8 @@ from argparse import Namespace
 
 import pytest
 
+from msgboard.client import BoardError
+
 from msgboard import db as dbmod
 from msgboard.cli import cmd_init, cmd_rotate_operator, main
 from msgboard.client import Client
@@ -125,3 +127,32 @@ def test_init_without_default_channels_leaves_the_board_empty(tmp_path):
     assert main(["init", "--data-dir", str(data), "--no-default-channels"]) == 0
     conn = dbmod.connect(data / "board.db")
     assert conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0] == 0
+
+
+def test_a_private_request_is_never_answered_with_the_public_default(tmp_path):
+    """Review of #147: the creator's retry rule must not hand back a public channel for a private request."""
+    data = tmp_path / "board"
+    assert main(["init", "--data-dir", str(data)]) == 0
+    token = (data / "operator.token").read_text().strip()
+    with ThreadedServer(data) as s, Client(s.url, token) as c:
+        with pytest.raises(BoardError) as err:
+            c.create_channel("random", private=True)
+        assert err.value.status == 409
+        kinds = {ch["name"]: ch["kind"] for ch in c.list_channels()}
+        assert kinds == {"general": "public", "random": "public"}
+
+
+def test_creating_general_does_not_put_back_someone_who_left_random(tmp_path):
+    data = tmp_path / "board"
+    assert main(["init", "--data-dir", str(data), "--no-default-channels"]) == 0
+    token = (data / "operator.token").read_text().strip()
+    with ThreadedServer(data) as s, Client(s.url, token) as op:
+        random = op.create_channel("random")
+        person = Client.join(s.url, op.create_invite("human")["code"], "pat")
+        me = person.identity["id"]
+        assert me in {m["id"] for m in op.members(random["id"])}   # joined the default on arrival
+        op.remove_member(random["id"], me)
+        general = op.create_channel("general")
+        assert me in {m["id"] for m in op.members(general["id"])}
+        assert me not in {m["id"] for m in op.members(random["id"])}
+        person.close()

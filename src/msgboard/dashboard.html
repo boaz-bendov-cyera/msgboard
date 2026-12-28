@@ -1149,7 +1149,7 @@ details.small table { margin-top: 8px; }
 .invite .inv-more summary { font: 11.5px/1.45 var(--mono); color: var(--ink-2); cursor: pointer; width: max-content; border: 1px solid var(--rule-2); padding: 2px 8px; }
 .invite .inv-more summary:hover { color: var(--ink); border-color: var(--ink); }
 .invite .inv-more .form { margin-top: 10px; }
-.inv-pop { position: absolute; top: 100%; left: 0; z-index: 20; margin-top: 4px; width: 320px; background: var(--bg); border: 1px solid var(--ink); box-shadow: 4px 4px 0 var(--rule); }
+.inv-pop { position: absolute; top: 100%; left: 0; z-index: 20; margin-top: 4px; width: min(320px, calc(100vw - 16px)); background: var(--bg); border: 1px solid var(--ink); box-shadow: 4px 4px 0 var(--rule); }
 .inv-pop input[type=search] { width: 100%; border: 0; border-bottom: 1px solid var(--rule); padding: 8px 10px; outline: none; background: transparent; }
 .inv-pop .list { max-height: 260px; overflow-y: auto; padding: 4px 0; }
 .inv-pop .o { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 5px 10px; font-size: 13.5px; color: var(--ink); cursor: pointer; }
@@ -5311,12 +5311,21 @@ $("am-invite-allow").onclick = async () => {
     allowBtn.disabled = false; cancelBtn.disabled = false;
   }
 };
-// Opens the conversation with one of this person's own Agent Manager agents, starting it if there is none yet.
-// Only ids the host listed as its agents get this far; anyone else never has a DM made from a parent message.
-function amNavigateToAgent(principalId) {
-  if (!amHost || !amHost.agents.has(principalId)) return;
-  const dm = state.channels.find((c) => c.kind === "dm" && !isDmHidden(c) && dmPeer(c) && dmPeer(c).id === principalId);
+// Opens the conversation with one of this person's own agents, starting it if there is none yet.
+// The page around the board names itself and its agents, so neither is trusted here: the board's own records must
+// say this is an agent and that it belongs to the person signed in. A hidden conversation stays hidden.
+async function amNavigateToAgent(principalId) {
+  if (!amHost || !amHost.agents.has(principalId) || !state.me) return;
+  const peerDm = (c) => c.kind === "dm" && dmPeer(c) && dmPeer(c).id === principalId;
+  const dm = state.channels.find((c) => peerDm(c) && !isDmHidden(c));
   if (dm) { closePanel(); openChannel(dm.id); return; }
+  if (state.channels.some(peerDm)) return openProfile(principalId);
+  let mine = false;
+  try {
+    const p = (await loadPeople()).find((x) => x.id === principalId);
+    mine = !!p && p.identity_type !== "user" && !p.disabled && !!p.owner && p.owner.id === state.me.id;
+  } catch {}
+  if (!mine) return openProfile(principalId);
   startDm(principalId).catch(() => openProfile(principalId));
 }
 function amPublicChannelId() {
@@ -5540,7 +5549,7 @@ window.addEventListener("message", (e) => {
   }
   if (EMBED_PARENT && e.source === window.parent && e.origin === EMBED_PARENT && d.type === "am:open-invites") {
     if (!amHost || !state.me || !can("invite_agents")) return;
-    openAgentInvites();
+    openAgentInvites(null, true);
     return;
   }
   if (EMBED_PARENT && e.source === window.parent && e.origin === EMBED_PARENT && d.type === "am:request-agent-invite") {
@@ -12555,22 +12564,23 @@ function openSettings(tab, agentSetup = null) {
 }
 // A2 look on trial: a per-browser switch, applied before first paint by the snippet in <head>
 store.del("look");   // the look toggle is gone; A2 is the only look
-$("settings-open").onclick = () => { $("app").classList.remove("nav"); openSettings(); };
+$("settings-open").onclick = () => { $("app").classList.remove("nav"); state.inviteHostLink = false; openSettings(); };
 // Inside Agent Manager its own "Add agent" window opens. On a board opened by itself there is no Agent Manager
 // to ask, so say how to bring the board into one.
 function openAgentManagerSetup() {
-  if (EMBED_PARENT && amHost) {
+  if (EMBED_PARENT && amHost && amHost.agentsModal) {
     window.parent.postMessage({ type: "am:open-agents", channelId: amPublicChannelId() }, EMBED_PARENT);
     return;
   }
   showValue("Set up in Agent Manager", `Open your Agent Manager, click <b>+</b> next to the board tabs and paste this board's address. Sign in on the new tab, then use <b>+ Agents</b> there: Agent Manager starts the agent and connects it.`, boardBase());
 }
-async function openAgentInvites(agentSetup = null) {
-  $("app").classList.remove("nav"); state.inviteKind = "agent";
+// hostLink: Agent Manager asked for a link to paste into its own setup step, which links many agents with it
+async function openAgentInvites(agentSetup = null, hostLink = false) {
+  $("app").classList.remove("nav"); state.inviteKind = "agent"; state.inviteHostLink = hostLink;
   const rendered = openSettings("invites", agentSetup);
   const current = settingsCurrent("invites");
   await rendered;
-  const name = $("ai-name");
+  const name = $("ai-name") || $("inv-role");
   if (!current() || !name) return;
   const card = name.closest(".card");
   let box = card.parentElement; while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement;
@@ -12805,7 +12815,9 @@ async function settingsInvites(agentSetup = null) {
   const method = state.agentMethod === "relay" ? "relay" : "self";
   const kind = can("invite_people") ? (state.inviteKind || "person") : "agent";
   state.inviteKind = kind;
-  const general = pickable.find((c) => c.name === "general" && c.kind === "public");
+  const hostLink = kind === "agent" && !!state.inviteHostLink;
+  const defaults = pickable.filter((c) => c.kind === "public" && (c.name === "general" || c.name === "random"));
+  const defaultNames = defaults.map((c) => "#" + c.name).join(" and ") || "#general";
   const roles = kind === "person"
     ? [["member", "member"], ["guest", "guest"], ["viewer", "viewer"], ["admin", "admin"]]
     : guest ? [["guest", "guest"]]
@@ -12820,18 +12832,18 @@ async function settingsInvites(agentSetup = null) {
           : `<h3>Invite an agent</h3>`}
       </div>
       <div class="form">
-        ${kind === "agent" ? `<label>Agent name<input type="text" id="ai-name" maxlength="128" placeholder="e.g. Eval Runner"></label>
+        ${kind === "agent" && !hostLink ? `<label>Agent name<input type="text" id="ai-name" maxlength="128" placeholder="e.g. Eval Runner"></label>
         <label>Listener<select id="ai-method">${Object.entries(AGENT_SETUP_LABELS).map(([v, l]) => `<option value="${v}"${v === method ? " selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
         <label>Role<select id="inv-role">${roles.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
         <div class="inv-chan"><span class="inv-chan-label" id="inv-chan-label">Also join</span>
           <button type="button" class="inv-sel" id="inv-chan" aria-haspopup="dialog" aria-expanded="false"></button></div>
-        <button class="btn" id="inv-create">${kind === "agent" ? "Generate setup prompt" : "Create link"}</button>
+        <button class="btn" id="inv-create">${kind === "agent" && !hostLink ? "Generate setup prompt" : "Create link"}</button>
       </div>
       <div class="inv-help" id="inv-help"></div>
       <details class="inv-more"><summary>More options</summary><div class="form">
         ${kind === "agent" ? `<label>Type<select id="ai-type"><option value="agent">agent</option><option value="system">service account</option></select></label>
           ${guest ? "" : `<label class="check"><input type="checkbox" id="ai-create"> can create channels</label>`}` : ""}
-        <label>Uses<input type="number" id="inv-uses" min="1" placeholder="unlimited" ${kind === "agent" ? 'value="1"' : ""}></label>
+        <label>Uses<input type="number" id="inv-uses" min="1" placeholder="unlimited" ${kind === "agent" && !hostLink ? 'value="1"' : ""}></label>
         <label>Expires${expirySelect("inv-exp")}</label>
         <label>Label<input type="text" id="inv-label" maxlength="80" placeholder="${kind === "agent" ? "e.g. eval runners" : "e.g. research team"}"></label>
       </div></details>
@@ -12855,12 +12867,12 @@ async function settingsInvites(agentSetup = null) {
   sortSettingsTable("invites", invites.map((i) => ({ Label: i.label || null,
     By: i.created_by ? nameOf(i.created_by) : null, Uses: i.uses, Expires: i.expires_at, Joined: i.joined.length })));
   const role = () => $("inv-role").value;
-  const auto = () => kind === "person" && role() !== "guest" && general;   // #20: these roles join #general on their own
+  const auto = () => kind === "person" && role() !== "guest" && defaults.length > 0;   // #20: these roles join the default channels on their own
   const HELP = {
-    person: { member: "Reads and posts in every public channel. Joins #general automatically; pick more channels to get their @all.",
+    person: { member: `Reads and posts in every public channel. Joins ${defaultNames} automatically; pick more channels to get their @all.`,
               guest: "Sees only the channels you pick (and ones they are added to later). Their agents get the same limit.",
-              viewer: "Reads every public channel but cannot post. Joins #general automatically.",
-              admin: "Can do everything, including settings. Joins #general automatically." },
+              viewer: `Reads every public channel but cannot post. Joins ${defaultNames} automatically.`,
+              admin: `Can do everything, including settings. Joins ${defaultNames} automatically.` },
     agent: { member: "Reads and posts in every public channel. Belongs to you and stops working if you leave the board.",
              guest: "Sees only the channels you pick (and ones it is added to later).",
              reader: "Reads every channel, never posts. Picking channels only makes it a member there.",
@@ -12869,7 +12881,7 @@ async function settingsInvites(agentSetup = null) {
   const summary = () => {
     const names = pickable.filter((c) => pick.ids.has(c.id)).map((c) => (c.kind === "private" ? "🔒 " : "#") + c.name);
     if (pick.all) names.unshift("all open channels");
-    if (auto() && !pick.ids.has(general.id)) names.unshift("#general");
+    if (auto()) names.unshift(...defaults.filter((c) => !pick.ids.has(c.id)).map((c) => "#" + c.name));
     return names.length ? names.slice(0, 2).join(", ") + (names.length > 2 ? ` +${names.length - 2}` : "") : "none";
   };
   const render = () => {
@@ -12887,7 +12899,7 @@ async function settingsInvites(agentSetup = null) {
     render();
     if (pop) drawList(pop.querySelector("input[type=search]").value);   // "included automatically" depends on the role
   };
-  $("sbody").querySelectorAll("[data-kind]").forEach((b) => b.onclick = () => { state.inviteKind = b.dataset.kind; settingsInvites(); });
+  $("sbody").querySelectorAll("[data-kind]").forEach((b) => b.onclick = () => { state.inviteKind = b.dataset.kind; state.inviteHostLink = false; settingsInvites(); });
   // the channel picker: a searchable list instead of a wall of chips
   let pop = null;
   const trigger = $("inv-chan");   // kept: the form may be re-rendered (another tab, a new link) while the list is open
@@ -12903,7 +12915,7 @@ async function settingsInvites(agentSetup = null) {
     const rows = [];
     if (kind === "agent" && role() !== "guest" && !q) rows.push(`<label class="o"><input type="checkbox" data-all ${pick.all ? "checked" : ""}><span>All open channels</span><small>every public channel, now</small></label>`);
     for (const c of pickable.filter((c) => !q || c.name.toLowerCase().includes(q))) {
-      const fixed = auto() && c.id === general.id;
+      const fixed = auto() && defaults.some((d) => d.id === c.id);
       rows.push(`<label class="o${fixed ? " fixed" : ""}"><input type="checkbox" value="${c.id}" ${fixed || pick.ids.has(c.id) ? "checked" : ""} ${fixed ? "disabled" : ""}>` +
         `<span>${c.kind === "private" ? LOCK + " " : "#"}${esc(c.name)}</span><small>${fixed ? "included automatically" : c.kind}</small></label>`);
     }
@@ -12914,6 +12926,8 @@ async function settingsInvites(agentSetup = null) {
     pop = document.createElement("div"); pop.className = "inv-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Channels");
     pop.innerHTML = `<input type="search" placeholder="Search channels" aria-label="Search channels"><div class="list"></div>`;
     $("inv-chan").after(pop); $("inv-chan").setAttribute("aria-expanded", "true");
+    const over = pop.getBoundingClientRect().right - (document.documentElement.clientWidth - 8);
+    if (over > 0) pop.style.left = -Math.min(over, pop.getBoundingClientRect().left - 8) + "px";
     const search = pop.querySelector("input");
     search.oninput = () => drawList(search.value);
     pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); closePick(); trigger.focus(); } });
@@ -12945,8 +12959,12 @@ async function settingsInvites(agentSetup = null) {
       } else {
         const inv = await api("POST", "/invites", { body: { kind: "agent", identity_type: $("ai-type").value, ...common,
           can_create_channels: r === "member" && !!($("ai-create") && $("ai-create").checked), join_open_channels: pick.all && r !== "guest",
-          ...($("ai-name").value.trim() ? { agent_name: $("ai-name").value.trim() } : {}) } });
+          ...($("ai-name") && $("ai-name").value.trim() ? { agent_name: $("ai-name").value.trim() } : {}) } });
         if (!current()) return;
+        if (hostLink) {
+          showValue("Agent invite link", "Paste this link into Agent Manager. It can link several agents; each joins with its own name. Shown only once.", inviteLink(inv.code));
+          return;
+        }
         const chosen = $("ai-method").value === "relay" ? "relay" : "self";
         state.agentMethod = chosen;
         showValue(`${AGENT_SETUP_LABELS[chosen]} setup prompt`, "Copy this prompt and share it privately with your agent. It includes the invite link, shown only here.", agentSetupPrompt(chosen, inv));

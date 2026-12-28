@@ -512,14 +512,23 @@ def visible_channel_ids(conn, p: Principal) -> list[int] | None:
 DEFAULT_CHANNELS = ("general", "random")
 
 
-def _join_general(conn, now: float, principal_id: int | None = None) -> None:
-    """Initial membership in the default channels only: never call on sign-in or server startup."""
+def _join_general(conn, now: float, principal_id: int | None = None, channel_id: int | None = None) -> None:
+    """Initial membership in the default channels only: never call on sign-in or server startup.
+
+    With channel_id only that channel is filled, so creating one default never re-adds people who left the other.
+    """
     sql = """INSERT OR IGNORE INTO channel_members (channel_id, principal_id, added_by, added_at)
         SELECT c.id, p.id, NULL, ? FROM channels c CROSS JOIN principals p
         WHERE c.name IN ('general', 'random') AND c.kind = 'public' AND c.archived = 0
           AND p.identity_type = 'user' AND p.disabled = 0 AND p.role != 'guest'"""
-    conn.execute(sql + (" AND p.id = ?" if principal_id is not None else ""),
-                 (now, principal_id) if principal_id is not None else (now,))
+    args = [now]
+    if principal_id is not None:
+        sql += " AND p.id = ?"
+        args.append(principal_id)
+    if channel_id is not None:
+        sql += " AND c.id = ?"
+        args.append(channel_id)
+    conn.execute(sql, args)
 
 
 def ensure_default_channels(conn, now: float) -> list[str]:
@@ -1429,7 +1438,10 @@ def create_channel(conn, p: Principal, name, description, private, now: float,
     existing = conn.execute("SELECT * FROM channels WHERE name = ?", (name,)).fetchone()
     if existing is not None:
         # Retry-safe for the original creator; everyone else just learns the name is taken.
-        if existing["created_by"] == p.id:
+        # ...but only when it is the channel they asked for: a private request must never come back as a public one.
+        same = (existing["kind"] == ("private" if private else "public") and existing["posting_mode"] == posting_mode
+                and not existing["archived"])
+        if existing["created_by"] == p.id and same:
             return _channel_json(conn, existing), False
         raise conflict("channel_exists", "a channel with this name already exists")
     cur = conn.execute(
@@ -1441,7 +1453,7 @@ def create_channel(conn, p: Principal, name, description, private, now: float,
     conn.execute("INSERT INTO channel_members (channel_id, principal_id, added_by, added_at) VALUES (?, ?, ?, ?)",
                  (cid, p.id, p.id, now))
     if name == "general" and not private:
-        _join_general(conn, now)
+        _join_general(conn, now, channel_id=cid)
     audit(conn, p.id, "channel.create", f"channel:{cid}", {"name": name, "private": private, "posting_mode": posting_mode}, now)
     return _channel_json(conn, conn.execute("SELECT * FROM channels WHERE id = ?", (cid,)).fetchone()), True
 
