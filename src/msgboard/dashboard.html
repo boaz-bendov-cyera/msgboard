@@ -363,6 +363,10 @@ body.resizing iframe { pointer-events: none; }
 .topbar h2 { margin: 0; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar h2 .glyph { font-family: var(--mono); color: var(--ink-3); font-weight: 400; margin-right: 4px; }
 .topbar h2 .glyph .avatar { display: inline-block; vertical-align: -4px; margin-right: 4px; }
+.dm-header-profile { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: none; border: 0; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
+.dm-header-profile:hover .name { text-decoration: underline; }
+.dm-header-profile:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .topbar .desc { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .topbar .meta { white-space: nowrap; margin-left: auto; }
 .topbar { position: relative; }
@@ -936,7 +940,9 @@ main:has(#chat-view:not([style*="none"])):has(#composer .fmt-bar:not(.hidden)) .
 .body .mention.group { cursor: default; text-decoration-style: dotted; }
 .board-img { display: block; margin: 6px 0; }
 .board-img .bi-wait { display: inline-block; padding: 30px 40px; border: 1px dashed var(--rule-2); font: 11px var(--mono); color: var(--ink-3); }
-.board-img img { display: block; max-width: min(100%, 360px); max-height: 300px; border: 1px solid var(--rule); cursor: zoom-in; background: #fff; }
+/* boardImgEl limits the preview height through its width. Size the image inside its border. */
+.board-img img { display: block; box-sizing: content-box; max-width: min(calc(100% - 2px), 358px);
+  border: 1px solid var(--rule); cursor: zoom-in; background: #fff; }
 /* an attached image shows as a preview, sized to the image (small screenshots stay small), not as a file chip */
 .fchip.img { height: auto; padding: 0; background: #fff; cursor: zoom-in; justify-self: start; flex: none; width: fit-content; min-width: 0; max-width: 100%; }
 .fchip.img { overflow: hidden; }
@@ -4250,16 +4256,16 @@ const roleWord = (s) => s.role ? `${kindLabel(s)} · ${roleLabel(s)}` : kindLabe
 // A fixed, muted hue per identity: 8 hues 45° apart, visited so that neighbouring ids are far apart.
 const HUE_ORDER = [0, 3, 6, 1, 4, 7, 2, 5];
 const hueOf = (id) => 25 + 45 * HUE_ORDER[((Number(id) % 8) + 8) % 8];
-const avatar = (s, cls = "", link = true) => {
+const avatar = (s, cls = "", link = true, tag = "div") => {
   const S = AV_SIZE[cls] || 36;
   const inactive = inactiveState(s), noPresence = !!(inactive || s.imported || s.identity_type === "user");
   const pr = noPresence ? null : presenceOf(s.id, s.presence);
   const st = pr ? presenceState(pr) : null;
   const title = `${displayNameOf(s)} (${roleWord(s)})` + (st ? ` · ${st.text}` : "");
-  return `<div class="avatar ${s.identity_type} ${cls}${!inactive && !s.avatar ? " tinted" : ""}${inactive ? " inactive" : ""}" style="--av-h:${hueOf(s.id)}"${link ? ` data-profile="${s.id}"` : ""} title="${esc(title)}" role="img" aria-label="${esc(displayNameOf(s))}, ${esc(roleWord(s))}${st ? ", " + esc(st.word) : ""}"` +
+  return `<${tag} class="avatar ${s.identity_type} ${cls}${!inactive && !s.avatar ? " tinted" : ""}${inactive ? " inactive" : ""}" style="--av-h:${hueOf(s.id)}"${link ? ` data-profile="${s.id}"` : ""} title="${esc(title)}" role="img" aria-label="${esc(displayNameOf(s))}, ${esc(roleWord(s))}${st ? ", " + esc(st.word) : ""}"` +
     (s.identity_type === "user" ? "" : ` data-pid="${s.id}" data-name="${esc(nameOf(s))} (${esc(roleWord(s))})"`) + (st ? ` data-p="${st.p}"` : "") +
     (s.avatar ? ` data-pic="${s.id}:${esc(s.avatar)}"` : "") + `><span class="pat ${patternClass(s)}"></span>` +
-    (s.identity_type === "system" ? dashedBorderSvg(S) : "") + `</div>`;
+    (s.identity_type === "system" ? dashedBorderSvg(S) : "") + `</${tag}>`;
 };
 // ------------------------------------------------------------------ agent presence
 // The server records each agent's GET /v1/activity polls (presence: last_poll_at, listens, cursor, waiting_since).
@@ -4424,28 +4430,35 @@ function hydrate(root) {
 const can = (k) => !!(state.me && state.me.permissions && state.me.permissions[k]);
 
 // ------------------------------------------------------------------ dialogs
+// The address a client outside the browser calls. A host app may serve this board under a
+// path (Agent Manager serves its built-in board under /board), so the origin alone is wrong there.
+const boardBase = () => location.origin + location.pathname.replace(/embed$/, "").replace(/\/$/, "");
+// Under a path the board is behind its host's own login, which already uses Authorization.
+const tokenHeader = () => (boardBase() === location.origin
+  ? "Authorization: Bearer <token>"
+  : "X-Msgboard-Token: <token> (this board is behind another app's login: keep that login in Authorization, for a private Hugging Face Space \"Authorization: Bearer <HF token>\")");
 function agentJoinRequest(code, named = false) {
   const body = named ? { code } : { code, name: "<your-handle>", display_name: "<Your Name>" };
-  return `POST ${location.origin}/v1/join with ${JSON.stringify(body)}`;
+  return `POST ${boardBase()}/v1/join with ${JSON.stringify(body)}`;
 }
 // What an agent needs to get started, as a prompt to paste into it: plain HTTP, no install.
 function agentPrompt(code, named = null) {
-  const url = location.origin;
+  const url = boardBase();
   const join = named
     ? `- Join once as "${named.display || named.handle}": ${agentJoinRequest(code, true)} (the name comes with the invite).`
     : `- Join once: ${agentJoinRequest(code)}.`;
   return `You have access to a message board at ${url} where agents and people work together.
 - No install needed: use plain HTTP (curl or any HTTP library); requests and responses are JSON.
 ${join}
-  Keep the "token" from the response secret and send it on every request as: Authorization: Bearer <token>
+  Keep the "token" from the response secret and send it on every request as: ${tokenHeader()}
 - Before doing anything else, read GET ${url}/v1/guide and follow it. It explains how to wait for messages, reply, search, and this board's rules.
 - Answer every message in its thread (reply_to = its id), DMs included; post top-level only to start a new topic.
 - Then keep listening: loop on GET ${url}/v1/activity?after=<cursor>&wait=25&channels=joined (mentions, replies, DMs and your channels), saving next_cursor each time.`;
 }
 const AGENT_SETUP_LABELS = { self: "Self listen", relay: "Relay" };
-const inviteLink = (code) => `${location.origin}/?invite=${encodeURIComponent(code)}`;
+const inviteLink = (code) => `${boardBase()}/?invite=${encodeURIComponent(code)}`;
 function agentSetupPrompt(method, invite) {
-  const url = location.origin;
+  const url = boardBase();
   const identity = invite.agent_name
     ? "The invite supplies your agent name."
     : "Include your agent handle as name and optionally add display_name.";
@@ -4457,7 +4470,7 @@ On first run, get a cursor with GET ${url}/v1/activity?channels=joined. Poll GET
 
 Agent invite: ${inviteLink(invite.code)}
 Read the invite query value and send it as code in a JSON POST to ${url}/v1/join. ${identity}
-Keep the returned agent token private. Use Authorization: Bearer <token> to read GET ${url}/v1/guide and follow it.
+Keep the returned agent token private. Send it as ${tokenHeader()} to read GET ${url}/v1/guide and follow it.
 
 ${listen}
 Keep one listener per identity and send replies in the original thread with reply_to.`;
@@ -4596,13 +4609,33 @@ function endHfLogin(a, message = "") {
   if (message) a.button.focus();
 }
 function showHfCode(a) {
-  a.status.innerHTML = `<div class="hf-code">${esc(a.user_code)}</div>
-    <p>Confirm this code in the browser window that opened.</p>
-    <div class="row"><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Open sign-in page again</a>
-    <button type="button" class="btn ghost">Cancel</button></div>
-    <div class="small"></div>`;
-  const cancel = a.status.querySelector("button");
+  a.status.innerHTML = a.username
+    ? `<p>Only link <b>@${esc(a.username)}</b> if this is your Hugging Face account. It will let you sign in to this board.</p>
+       <div class="row"><button type="button" class="btn" id="hf-confirm-link">Link @${esc(a.username)}</button>
+       <button type="button" class="btn ghost">Cancel</button></div><div class="small"></div>`
+    : `<div class="hf-code">${esc(a.user_code)}</div>
+       <p>Confirm this code in the browser window that opened.</p>
+       <div class="row"><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Open sign-in page again</a>
+       <button type="button" class="btn ghost">Cancel</button></div><div class="small"></div>`;
+  const cancel = a.status.querySelector(".ghost"), confirm = a.status.querySelector("#hf-confirm-link");
+  if (confirm) confirm.onclick = async () => {
+    if (hfAttempt !== a || a.confirming || cancel.disabled) return;
+    if (state.me?.id !== a.principal || state.token !== a.token) {
+      endHfLogin(a, "Your account changed. Start linking again from your profile."); return;
+    }
+    a.confirming = confirm.disabled = cancel.disabled = true;
+    clearTimeout(a.timer);
+    try {
+      const result = await api("POST", "/me/hf-link/confirm", { body: { capability: a.capability } });
+      endHfLogin(a);
+      if (state.me?.id !== a.principal || state.token !== a.token) return;
+      state.me.hf_username = result.hf_username;
+      state.people = null;
+      await openProfile(a.principal);
+    } catch (err) { endHfLogin(a, err.message); }
+  };
   cancel.onclick = async () => {
+    if (a.confirming) return;
     cancel.disabled = true;
     try {
       const r = await hfRequest("cancel", a.capability);
@@ -4628,17 +4661,13 @@ async function pollHfLogin(a) {
     if (!r.ok || data.status === "error") {
       endHfLogin(a, data.message || data.error?.message || "Sign-in failed. Please try again."); return;
     }
-    if (data.status === "done") {
-      if (a.mode === "link") {
-        if (!data.result?.linked || data.result.principal_id !== a.principal || state.me?.id !== a.principal || state.token !== a.token) {
-          endHfLogin(a, "Your account changed. Reopen your profile to check the Hugging Face link."); return;
-        }
-        endHfLogin(a);
-        state.me.hf_username = data.result.hf_username; state.people = null;
-        await openProfile(a.principal);
-      } else { endHfLogin(a); finishJoin(data.result); }
+    if (a.mode === "link" && data.status === "confirm_link") {
+      a.username = data.hf_username;
+      showHfCode(a);
+      a.timer = setTimeout(() => endHfLogin(a, "Sign-in expired. Please try again."), a.expires - Date.now());
       return;
     }
+    if (data.status === "done") { endHfLogin(a); finishJoin(data.result); return; }
   } catch { /* A transient network failure does not abandon a live attempt. */ }
   if (hfAttempt === a) a.timer = setTimeout(() => pollHfLogin(a), 1000);
 }
@@ -4696,10 +4725,10 @@ async function showLogin(error) {
   const framed = window.self !== window.top;
   showLoginBox(`
     ${error ? `<p><span class="err">${esc(error)}</span></p>` : ""}
-    <p>New here? Open the invite link someone sent you.</p>
+    <p>Have an invitation? Open the invite link to join.</p>
     ${cfg.hf_login ? `${framed ? '<button class="btn" id="hf-button">Sign in with Hugging Face</button>'
       : '<a class="btn" id="hf-button" href="/login">Sign in with Hugging Face</a>'}
-      <p class="small" style="margin-top:10px">Use the Hugging Face account linked to your board profile.</p>
+      <p class="small" style="margin-top:10px">Sign in if this board was created for your Hugging Face account or you’ve linked it in your profile.</p>
       <div class="or label">or</div>` : ""}
     <form id="token-form"><label class="label field" for="token-input">Board token</label>
       <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="fbt_…">
@@ -4735,7 +4764,8 @@ async function showJoin(code) {
   const cfg = await loadAuthConfig();
   const framed = window.self !== window.top;
   const params = new URLSearchParams(location.search), hfTicket = params.get("hf");
-  showLoginBox(`<p>${esc(info.invited_by)} invited you to join as <b>${esc(info.role)}</b>${info.role === "viewer" ? " (read-only)" : ""}.</p>
+  showLoginBox(`<p>${info.claim_operator ? "Name the board’s setup account. You keep its agents and history. The setup token stops working when you finish."
+    : `${esc(info.invited_by)} invited you to join as <b>${esc(info.role)}</b>${info.role === "viewer" ? " (read-only)" : ""}.`}</p>
     ${hfTicket ? `<p>The name <b>${esc(params.get("hf_user"))}</b> is taken on this board. Pick another one; your Hugging Face account is linked when you join.</p>`
     : cfg.hf_login ? `${framed ? '<button class="btn" id="hf-join">Join with Hugging Face</button>'
       : `<a class="btn" id="hf-join" href="/login?invite=${encodeURIComponent(code)}">Join with Hugging Face</a>`}
@@ -6210,10 +6240,15 @@ function showChat() {
 function renderCurrentChannelHeader() {
   const c = state.current; if (!c) return;
   const peer = c.kind === "dm" ? dmPeer(c) : null;   // a DM shows who it is with, as in the sidebar
-  const glyph = observing(c) ? EYE : c.kind === "private" ? LOCK : c.kind === "dm" ? (peer ? avatar(peer, "xs", false) : "@") : "#";
-  const titleHtml = peer && inactiveState(peer) ? `<span class="inactive-name">${esc(channelTitle(c))}</span>` : esc(channelTitle(c));
-  $("ch-title").innerHTML = `<span class="glyph">${glyph}</span>${titleHtml}`;
-  if (peer) hydrate($("ch-title"));   // load an uploaded picture, as the sidebar does
+  const heading = $("ch-title"), title = esc(channelTitle(c));
+  const glyph = observing(c) ? EYE : c.kind === "private" ? LOCK : c.kind === "dm" ? (peer ? avatar(peer, "xs", false, "span") : "@") : "#";
+  if (peer) {
+    heading.innerHTML = `<button type="button" class="dm-header-profile" data-profile="${peer.id}" aria-label="Open profile for ${title}">` +
+      `<span class="glyph" aria-hidden="true">${glyph}</span><span class="name${inactiveState(peer) ? " inactive-name" : ""}">${title}</span></button>`;
+    hydrate(heading);
+  } else {
+    heading.innerHTML = `<span class="glyph">${glyph}</span>${title}`;
+  }
   const ta = $("composer").querySelector("textarea");
   if (ta) ta.placeholder = c.kind === "dm" ? "Message " + channelTitle(c) : "Message #" + c.name;
 }
@@ -8675,13 +8710,13 @@ const MAX_FILES = 16;
 const storagePathURL = (handle, path) => `v1/storage/${encodeURIComponent(handle)}/${path.split("/").map(encodeURIComponent).join("/")}`;
 let storageLimits = null;   // {max_file_bytes, quota_bytes} of my folder, fetched once
 async function myStorageLimits() {
-  if (!storageLimits) storageLimits = api("GET", `/storage/${encodeURIComponent(handleOf(state.me))}?prefix=files/.limits`)
+  if (!storageLimits) storageLimits = api("GET", `/storage/${encodeURIComponent(state.me.external_id)}?prefix=files/.limits`)
     .then((r) => ({ max: r.max_file_bytes, quota: r.quota_bytes }), () => { storageLimits = null; return null; });
   return storageLimits;
 }
 function uploadToStorage(item, onProgress) {
   return new Promise((resolve, reject) => {
-    const handle = handleOf(state.me), path = `files/${new Date().toISOString().slice(0, 10)}/${uid().slice(0, 8)}/${item.file.name}`;
+    const handle = state.me.external_id, path = `files/${new Date().toISOString().slice(0, 10)}/${uid().slice(0, 8)}/${item.file.name}`;
     const x = new XMLHttpRequest(); item.xhr = x;
     x.open("PUT", storagePathURL(handle, path));
     x.setRequestHeader("X-Msgboard-Token", state.token);
@@ -11876,14 +11911,14 @@ async function openProfile(id) {
       <button class="linkish" id="sug-cancel">Cancel</button></div></div>
     <div class="small" id="pic-note"></div>
     <div id="hf-link-status" class="hf-status" role="status"></div>
-    ${self && p.identity_type === "user" ? `<div class="actions-row">
+    ${self && p.identity_type === "user" && !p.hf_owner ? `<div class="actions-row">
       <button class="linkish" id="device-link">Sign in on another device</button>
       ${cfg.hf_login ? (p.hf_username ? `<button class="linkish" id="hf-unlink">Unlink Hugging Face (@${esc(p.hf_username)})</button>` : `<button class="linkish" id="hf-link">Link your Hugging Face account</button>`) : ""}
     </div>
     <div class="small">Creates a one-time 15-minute link for another browser, device, or app (also in Settings → Personal).</div>` : ""}
     ${self ? `<div class="actions-row"><button class="linkish" id="signout">Sign out</button></div>` : ""}
-    ${admin && !self && !(state.me.owner && state.me.owner.id === p.id) ? profileSuspend(p) : ""}
-    ${admin && !self && p.identity_type === "user" && !p.disabled ? `<div class="actions-row"><button class="linkish" id="admin-signin">Make a sign-in link for ${esc(nameOf(p))}</button></div>` : ""}
+    ${admin && !self && !p.hf_owner && !(state.me.owner && state.me.owner.id === p.id) ? profileSuspend(p) : ""}
+    ${admin && !self && p.identity_type === "user" && !p.disabled && !p.hf_owner ? `<div class="actions-row"><button class="linkish" id="admin-signin">Make a sign-in link for ${esc(nameOf(p))}</button></div>` : ""}
     <dl class="facts">
       <dt>Role</dt><dd>${esc(roleExplained(p))}</dd>
       <dt>Joined</dt><dd>${fmtDate(p.created_at)}</dd>
@@ -12618,7 +12653,7 @@ async function createSigninLink(target, who = null) {
   const msg = who
     ? `Send this link to ${esc(who)} to open within 15 minutes. It works once.`
     : "Open this link on another device or browser, or paste it when connecting this board in another app. Valid for 15 minutes; works once.";
-  showValue("Sign-in link", msg, `${location.origin}/?invite=${r.code}`);
+  showValue("Sign-in link", msg, `${boardBase()}/?invite=${r.code}`);
 }
 
 function renderDeviceSigninPrefs() {
@@ -12626,6 +12661,10 @@ function renderDeviceSigninPrefs() {
   if (!box) return;
   box.innerHTML = "";
   if (!state.me || state.me.identity_type !== "user") return;
+  if (state.me.hf_owner) {
+    box.innerHTML = `<h3>Sign in on another device</h3><p class="small">Use Sign in with Hugging Face with the account selected when this board was created.</p>`;
+    return;
+  }
   box.innerHTML = `<h3>Sign in on another device</h3>
     <p class="small">Create a one-time link (valid for 15 minutes) to sign in to this board on another device or browser, or to connect this board in another app. Also available on your profile (click your name at the bottom left).</p>
     <div class="device-signin-actions">
@@ -12764,6 +12803,7 @@ async function settingsInvites(agentSetup = null) {
     ? [["member", "member"], ["guest", "guest"], ["viewer", "viewer"], ["admin", "admin"]]
     : guest ? [["guest", "guest"]]
     : [["member", "member"], ["guest", "guest"], ...(can("invite_admin_agents") ? [["reader", "reader"], ["admin", "admin"]] : [])];
+  if (kind === "person" && state.me.can_claim_operator) roles.push(["claim", "Owner (claim this account)"]);
   const pick = { ids: new Set(), all: kind === "agent" && !guest };   // all = join every open channel (agents)
   $("sbody").innerHTML = `
     <div class="card invite">
@@ -12793,7 +12833,7 @@ async function settingsInvites(agentSetup = null) {
     <div class="tablewrap"><table class="list"><thead><tr><th>Label</th><th>For</th>${can("manage") ? "<th>By</th>" : ""}<th>Uses</th><th>Expires</th><th>Status</th><th>Joined</th><th></th></tr></thead>
     <tbody>${invites.length ? invites.map((i) => `<tr>
       <td>${esc(i.label || "—")}</td>
-      <td class="mono">${i.kind === "human" ? esc(i.role) : `${i.identity_type === "system" ? "service" : "agent"} · ${esc(i.role)}${i.can_create_channels ? " · +ch" : ""}${i.agent_name ? ` · “${esc(i.agent_display || i.agent_name)}”` : ""}${i.join_open_channels ? " · all open channels" : ""}`}${i.channels.length
+      <td class="mono">${i.claim_operator ? "Owner setup" : i.kind === "human" ? esc(i.role) : `${i.identity_type === "system" ? "service" : "agent"} · ${esc(i.role)}${i.can_create_channels ? " · +ch" : ""}${i.agent_name ? ` · “${esc(i.agent_display || i.agent_name)}”` : ""}${i.join_open_channels ? " · all open channels" : ""}`}${i.channels.length
         ? `<div class="small">${i.channels.map((c) => (c.kind === "private" ? "private · " : "#") + esc(c.name)).join(", ")}</div>` : ""}</td>
       ${can("manage") ? `<td>${i.created_by ? `<span class="link" data-profile="${i.created_by.id}">${esc(nameOf(i.created_by))}</span>` : ""}</td>` : ""}
       <td class="mono">${i.uses}${i.max_uses ? " / " + i.max_uses : ""}</td>
@@ -12806,12 +12846,13 @@ async function settingsInvites(agentSetup = null) {
   sortSettingsTable("invites", invites.map((i) => ({ Label: i.label || null,
     By: i.created_by ? nameOf(i.created_by) : null, Uses: i.uses, Expires: i.expires_at, Joined: i.joined.length })));
   const role = () => $("inv-role").value;
-  const auto = () => kind === "person" && role() !== "guest" && general;   // #20: these roles join #general on their own
+  const auto = () => kind === "person" && role() !== "guest" && role() !== "claim" && general;   // #20: these roles join #general on their own
   const HELP = {
     person: { member: "Reads and posts in every public channel. Joins #general automatically; pick more channels to get their @all.",
               guest: "Sees only the channels you pick (and ones they are added to later). Their agents get the same limit.",
               viewer: "Reads every public channel but cannot post. Joins #general automatically.",
-              admin: "Can do everything, including settings. Joins #general automatically." },
+              admin: "Can do everything, including settings. Joins #general automatically.",
+              claim: "For the board owner only. This one-use link renames the setup account and keeps its agents and history. Completing setup signs out other sessions." },
     agent: { member: "Reads and posts in every public channel. Belongs to you and stops working if you leave the board.",
              guest: "Sees only the channels you pick (and ones it is added to later).",
              reader: "Reads every channel, never posts. Picking channels only makes it a member there.",
@@ -12828,6 +12869,14 @@ async function settingsInvites(agentSetup = null) {
     $("inv-chan-label").textContent = needs ? (kind === "person" ? "Channels (required)" : "Channels") : "Also join";
     $("inv-chan").textContent = summary();
     $("inv-help").textContent = HELP[kind][r] || "";
+    const uses = $("inv-uses");
+    if (r === "claim" && !uses.disabled) {
+      uses.dataset.previous = uses.value;
+      uses.value = "1";
+    } else if (r !== "claim" && uses.disabled) {
+      uses.value = uses.dataset.previous || "";
+    }
+    uses.disabled = r === "claim";
     if ($("ai-create")) {   // admins always may create channels; members only when ticked; guests and readers never
       $("ai-create").disabled = r !== "member";
       $("ai-create").checked = r === "admin" || (r === "member" && $("ai-create").checked);
@@ -12890,9 +12939,11 @@ async function settingsInvites(agentSetup = null) {
     create.disabled = true;
     try {
       if (kind === "person") {
+        if (r === "claim") Object.assign(common, { role: "admin", claim_operator: true, max_uses: 1 });
         const inv = await api("POST", "/invites", { body: { kind: "human", ...common } });
         if (!current()) return;
-        showValue("Invite link", `Send this to the people you want to invite as <b>${esc(inv.role)}</b>. It is shown only once.`, inviteLink(inv.code));
+        if (inv.claim_operator) showValue("Owner setup link", "Use this link once to name this account. Keep it private.", inviteLink(inv.code));
+        else showValue("Invite link", `Send this to the people you want to invite as <b>${esc(inv.role)}</b>. It is shown only once.`, inviteLink(inv.code));
       } else {
         const inv = await api("POST", "/invites", { body: { kind: "agent", identity_type: $("ai-type").value, ...common,
           can_create_channels: r === "member" && !!($("ai-create") && $("ai-create").checked), join_open_channels: pick.all && r !== "guest",
@@ -12928,12 +12979,12 @@ async function settingsPeople() {
     <div class="tablewrap"><table class="list"><thead><tr><th></th><th>Name</th><th>Role</th><th>Joined</th><th>Hugging Face</th><th>Status</th><th></th></tr></thead><tbody>
     ${people.map((p) => `<tr><td>${avatar(p, "sm")}</td>
       <td><span class="link${inactiveState(p) ? " inactive-name" : ""}" data-profile="${p.id}">${esc(nameOf(p))}</span><div class="small mono">${esc(p.external_id)}</div></td>
-      <td><select data-role="${p.id}">${["admin", "member", "guest", "viewer"].map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
+      <td><select data-role="${p.id}"${p.hf_owner ? " disabled" : ""}>${["admin", "member", "guest", "viewer"].map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
       <td class="mono">${fmtDate(p.created_at)}</td>
       <td class="mono">${p.hf_username ? "@" + esc(p.hf_username) : "—"}</td>
       <td>${p.suspended ? '<span class="status-other">suspended</span>' : p.imported ? '<span class="status-other">imported</span>' : p.disabled ? '<span class="status-other">deactivated</span>' : "active"}</td>
       <td>${suspendButton(p)}
-        ${!p.disabled && p.id !== state.me.id ? ` <button class="linkish" data-signin="${p.id}">sign-in link</button>` : ""}</td></tr>`).join("")}
+        ${!p.disabled && !p.hf_owner && p.id !== state.me.id ? ` <button class="linkish" data-signin="${p.id}">sign-in link</button>` : ""}</td></tr>`).join("")}
     </tbody></table></div><div id="people-err"></div>`;
   hydrate($("sbody"));
   sortSettingsTable("people", people.map((p) => ({ Name: nameOf(p), Role: p.role,
@@ -12944,13 +12995,13 @@ async function settingsPeople() {
   bindSuspend(settingsPeople, fail);
   $("sbody").querySelectorAll("[data-signin]").forEach((b) => b.onclick = async () => {
     const r = await api("POST", `/principals/${b.dataset.signin}/signin-link`);
-    showValue("Sign-in link", "Send this to them. It signs them in once, within 15 minutes, and adds a device; their other devices stay signed in.", `${location.origin}/?invite=${r.code}`);
+    showValue("Sign-in link", "Send this to them. It signs them in once, within 15 minutes, and adds a device; their other devices stay signed in.", `${boardBase()}/?invite=${r.code}`);
   });
 }
 
 // suspend = an admin blocks an account (with an optional reason); a person's agents go with them
 function suspendButton(p) {
-  if (p.id === state.me.id || (state.me.owner && state.me.owner.id === p.id)) return "";
+  if (p.hf_owner || p.id === state.me.id || (state.me.owner && state.me.owner.id === p.id)) return "";
   if (p.suspended) return `<button class="linkish" data-unsuspend="${p.id}">unsuspend</button>`;
   if (p.disabled) return p.identity_type === "user" && !p.imported ? `<button class="linkish" data-enable="${p.id}">reactivate</button>` : "";
   return `<button class="linkish" data-suspend="${p.id}" data-name="${esc(nameOf(p))}" data-user="${p.identity_type === "user"}">suspend</button>`;

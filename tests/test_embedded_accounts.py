@@ -130,7 +130,7 @@ def test_hf_completion_returns_to_partitioned_hidden_frame(boards, mode):
                 assert h.get("/login/callback", params={"code": "code-bob", "state": state}).status_code == 200
             elif mode == "collision":
                 stack.enter_context(join(child_owner, "bob-hf"))
-            invite = child_owner.create_invite("human", role="admin")["code"] if mode != "existing" else None
+            invite = child_owner.create_invite("human", role="admin", claim_operator=True)["code"] if mode != "existing" else None
 
         with pw.sync_playwright() as p, launch_partitioned(p) as browser:
             context = browser.new_context(ignore_https_errors=True)
@@ -274,6 +274,11 @@ def test_profile_link_returns_to_authenticated_partitioned_frame(boards):
             child.evaluate("window.postMessage({type:'msgboard:auth-error'},location.origin)")
             assert bool(child.evaluate("hfAttempt.capability") == proof)
             popup.locator("#approve").click()
+            pw.expect(popup.locator("h1")).to_have_text("Return to your board")
+            confirm = child.get_by_role("button", name="Link @bob-hf", exact=True)
+            pw.expect(confirm).to_be_visible()
+            assert reader.me()["hf_username"] is None
+            confirm.click()
             pw.expect(child.locator("#hf-unlink")).to_have_text("Unlink Hugging Face (@bob-hf)")
             assert child.evaluate("id => state.me.id === id && state.me.hf_username === 'bob-hf'", reader.me()["id"])
             assert child.evaluate("t => state.token === t && localStorage.getItem('msgboard:token') === t", reader.token)
