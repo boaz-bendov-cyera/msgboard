@@ -98,6 +98,14 @@ aside .brand .tabs-reveal { display: none; }
 body.tabs-hidden #board-tabs { display: none; }
 body.tabs-hidden aside .brand .tabs-reveal { display: grid; }
 .tabs-reveal .boards-ico { width: 14px; height: 14px; }
+/* Launcher top bar: a host that draws the switch and this board's own buttons (welcome, analytics, settings) in its
+   own bar asks for the brand row to go; the buttons stay in the page, hidden, and the host presses them by message */
+body.am-chrome aside .brand { display: none; }
+body.am-chrome .am-switch-mobile { display: none !important; }   /* phones: the way back is in the host's bar too */
+/* while the host sets light/dark, the board's own picker would save a choice that does not show */
+#scheme-hosted { display: none; }
+body.am-scheme #scheme-hosted { display: block; }
+body.am-scheme #scheme-picks, body.am-scheme #scheme-hosted + p { display: none; }
 /* Launcher host switch: only injected when framed inside a launcher */
 aside .brand button.am-switch { position: relative; color: var(--am-host-color, var(--accent, var(--ink))); }
 aside .brand button.am-switch:hover, .am-switch-mobile:hover { opacity: 0.75; }
@@ -343,6 +351,10 @@ body.resizing iframe { pointer-events: none; }
 .topbar h2 { margin: 0; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar h2 .glyph { font-family: var(--mono); color: var(--ink-3); font-weight: 400; margin-right: 4px; }
 .topbar h2 .glyph .avatar { display: inline-block; vertical-align: -4px; margin-right: 4px; }
+.dm-header-profile { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: none; border: 0; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
+.dm-header-profile:hover .name { text-decoration: underline; }
+.dm-header-profile:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .topbar .desc { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .topbar .meta { white-space: nowrap; margin-left: auto; }
 .topbar { position: relative; }
@@ -916,7 +928,9 @@ main:has(#chat-view:not([style*="none"])):has(#composer .fmt-bar:not(.hidden)) .
 .body .mention.group { cursor: default; text-decoration-style: dotted; }
 .board-img { display: block; margin: 6px 0; }
 .board-img .bi-wait { display: inline-block; padding: 30px 40px; border: 1px dashed var(--rule-2); font: 11px var(--mono); color: var(--ink-3); }
-.board-img img { display: block; max-width: min(100%, 360px); max-height: 300px; border: 1px solid var(--rule); cursor: zoom-in; background: #fff; }
+/* boardImgEl limits the preview height through its width. Size the image inside its border. */
+.board-img img { display: block; box-sizing: content-box; max-width: min(calc(100% - 2px), 358px);
+  border: 1px solid var(--rule); cursor: zoom-in; background: #fff; }
 /* an attached image shows as a preview, sized to the image (small screenshots stay small), not as a file chip */
 .fchip.img { height: auto; padding: 0; background: #fff; cursor: zoom-in; justify-self: start; flex: none; width: fit-content; min-width: 0; max-width: 100%; }
 .fchip.img { overflow: hidden; }
@@ -1192,6 +1206,35 @@ table.list td.mono { font-size: 12px; }
 table.list tr.agents-empty td { padding: 28px 0; text-align: center; font: 12px var(--mono); color: var(--ink-3); }
 
 dialog { border: 1px solid var(--ink); background: var(--bg); color: var(--ink); padding: 20px; width: min(460px, calc(100% - 32px)); border-radius: 0; }
+#spin-dialog { width: min(520px, calc(100% - 24px)); max-height: calc(100dvh - 24px); }
+#spin-dialog h3 { margin-bottom: 5px; }
+#spin-dialog p { overflow-wrap: anywhere; }
+#spin-dialog textarea, #spin-dialog select { width: 100%; display: block; margin-top: 4px; }
+#spin-dialog textarea { resize: vertical; min-height: 104px; line-height: 1.5; }
+#spin-dialog .spin-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; margin: 14px 0 18px; }
+#spin-dialog .spin-fields > div { min-width: 0; }
+#spin-dialog .row { justify-content: flex-end; padding-top: 14px; border-top: 1px solid var(--rule); }
+#spin-dialog .err:empty { display: none; }
+#spin-note { color: var(--ink-2); font-size: 12px; }
+.spin-link { color: var(--accent, var(--ink)); display: flex; gap: 6px; align-items: center; margin: 4px 0; font-size: 12px; text-decoration: none; overflow-wrap: anywhere; }
+.spin-link svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.spin-list { margin: 8px 20px 14px; border: 1px solid var(--rule); font-size: 13px; }
+.spin-list summary { cursor: pointer; font-weight: 600; padding: 8px 12px; }
+.spin-list a, .spin-card { display: flex; flex-wrap: wrap; gap: 2px 10px; justify-content: space-between; align-items: baseline; text-decoration: none; color: var(--ink); padding: 8px 12px; overflow-wrap: anywhere; }
+.spin-row { display: flex; align-items: center; padding-right: 8px; }
+.spin-row > :first-child { flex: 1; min-width: 0; }
+.spin-list .spin-row { border-top: 1px solid var(--rule); }
+.spin-title { display: block; overflow-wrap: anywhere; }
+.spin-heading { margin: 12px 12px 4px 20px; font-size: 16px; overflow-wrap: anywhere; }
+.spin-rename { display: grid; place-items: center; padding: 7px; background: none; border: 0; color: var(--ink-2); cursor: pointer; }
+.spin-rename:hover { background: var(--hover); color: var(--ink); }
+.spin-rename svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.spin-editor { display: flex; align-items: center; gap: 5px; padding: 5px; }
+.spin-editor input { flex: 1; min-width: 0; font: inherit; }
+.spin-card { margin-top: 8px; border-left: 2px solid var(--accent, var(--ink)); background: var(--panel); font-size: 13px; }
+.spin-card small, .spin-list small { font-size: 12px; color: var(--ink-2); }
+.spin-card:hover, .spin-list a:hover, .spin-list summary:hover { background: var(--hover); }
+.spin-link:hover, .spin-card:hover b, .spin-list a:hover b { text-decoration: underline; }
 dialog::backdrop { background: rgba(0,0,0,.35); }
 dialog h3 { margin: 0 0 14px; font-size: 15px; }
 dialog p { color: var(--ink-2); margin: 0 0 12px; font-size: 13px; }
@@ -3607,6 +3650,26 @@ try { applyScheme(localStorage.getItem("msgboard:scheme")); } catch {}
   </section>
 </dialog>
 
+<dialog id="spin-dialog" aria-labelledby="spin-heading">
+  <form id="spin-form">
+    <h3 id="spin-heading">Spin off to…</h3>
+    <p id="spin-source"></p>
+    <label class="label" for="spin-title">Title</label>
+    <input type="text" id="spin-title" maxlength="160" required autocomplete="off" autofocus>
+    <label class="label" for="spin-brief">Brief</label>
+    <textarea class="plain" id="spin-brief" rows="6" placeholder="What should the new thread cover?"></textarea>
+    <span id="spin-note" role="status"></span>
+    <div class="spin-fields">
+      <div><label class="label" for="spin-channel">Channel</label><select id="spin-channel" required></select></div>
+      <div><label class="label" for="spin-agent">Mention an agent</label><select id="spin-agent"></select></div>
+    </div>
+    <p id="spin-warning" role="alert" class="err"></p>
+    <p id="spin-error" class="err" role="alert"></p>
+    <div class="row"><button class="btn ghost" type="button" id="spin-cancel">Cancel</button>
+      <button class="btn" id="spin-post">Spin off thread</button></div>
+  </form>
+</dialog>
+
 <dialog id="channel-dialog">
   <form method="dialog" id="channel-form">
     <h3>New channel</h3>
@@ -3654,6 +3717,7 @@ try { applyScheme(localStorage.getItem("msgboard:scheme")); } catch {}
   <p id="notify-status" class="small" role="status"></p>
   <h3>Appearance</h3>
   <div class="scheme-picks" id="scheme-picks" role="radiogroup" aria-label="Appearance"></div>
+  <p class="small" id="scheme-hosted">Light or dark follows the switch in the top bar while this board is open here.</p>
   <p class="small">Light or dark, or follow your device's setting. Only you see it, and it follows your account across browsers.</p>
   <h3>Theme</h3>
   <div class="theme-picks" id="theme-picks" role="radiogroup" aria-label="Theme"></div>
@@ -4194,16 +4258,16 @@ const roleWord = (s) => s.role ? `${kindLabel(s)} · ${roleLabel(s)}` : kindLabe
 // A fixed, muted hue per identity: 8 hues 45° apart, visited so that neighbouring ids are far apart.
 const HUE_ORDER = [0, 3, 6, 1, 4, 7, 2, 5];
 const hueOf = (id) => 25 + 45 * HUE_ORDER[((Number(id) % 8) + 8) % 8];
-const avatar = (s, cls = "", link = true) => {
+const avatar = (s, cls = "", link = true, tag = "div") => {
   const S = AV_SIZE[cls] || 36;
   const inactive = inactiveState(s), noPresence = !!(inactive || s.imported || s.identity_type === "user");
   const pr = noPresence ? null : presenceOf(s.id, s.presence);
   const st = pr ? presenceState(pr) : null;
   const title = `${displayNameOf(s)} (${roleWord(s)})` + (st ? ` · ${st.text}` : "");
-  return `<div class="avatar ${s.identity_type} ${cls}${!inactive && !s.avatar ? " tinted" : ""}${inactive ? " inactive" : ""}" style="--av-h:${hueOf(s.id)}"${link ? ` data-profile="${s.id}"` : ""} title="${esc(title)}" role="img" aria-label="${esc(displayNameOf(s))}, ${esc(roleWord(s))}${st ? ", " + esc(st.word) : ""}"` +
+  return `<${tag} class="avatar ${s.identity_type} ${cls}${!inactive && !s.avatar ? " tinted" : ""}${inactive ? " inactive" : ""}" style="--av-h:${hueOf(s.id)}"${link ? ` data-profile="${s.id}"` : ""} title="${esc(title)}" role="img" aria-label="${esc(displayNameOf(s))}, ${esc(roleWord(s))}${st ? ", " + esc(st.word) : ""}"` +
     (s.identity_type === "user" ? "" : ` data-pid="${s.id}" data-name="${esc(nameOf(s))} (${esc(roleWord(s))})"`) + (st ? ` data-p="${st.p}"` : "") +
     (s.avatar ? ` data-pic="${s.id}:${esc(s.avatar)}"` : "") + `><span class="pat ${patternClass(s)}"></span>` +
-    (s.identity_type === "system" ? dashedBorderSvg(S) : "") + `</div>`;
+    (s.identity_type === "system" ? dashedBorderSvg(S) : "") + `</${tag}>`;
 };
 // ------------------------------------------------------------------ agent presence
 // The server records each agent's GET /v1/activity polls (presence: last_poll_at, listens, cursor, waiting_since).
@@ -4368,28 +4432,35 @@ function hydrate(root) {
 const can = (k) => !!(state.me && state.me.permissions && state.me.permissions[k]);
 
 // ------------------------------------------------------------------ dialogs
+// The address a client outside the browser calls. A host app may serve this board under a
+// path (Agent Manager serves its built-in board under /board), so the origin alone is wrong there.
+const boardBase = () => location.origin + location.pathname.replace(/embed$/, "").replace(/\/$/, "");
+// Under a path the board is behind its host's own login, which already uses Authorization.
+const tokenHeader = () => (boardBase() === location.origin
+  ? "Authorization: Bearer <token>"
+  : "X-Msgboard-Token: <token> (this board is behind another app's login: keep that login in Authorization, for a private Hugging Face Space \"Authorization: Bearer <HF token>\")");
 function agentJoinRequest(code, named = false) {
   const body = named ? { code } : { code, name: "<your-handle>", display_name: "<Your Name>" };
-  return `POST ${location.origin}/v1/join with ${JSON.stringify(body)}`;
+  return `POST ${boardBase()}/v1/join with ${JSON.stringify(body)}`;
 }
 // What an agent needs to get started, as a prompt to paste into it: plain HTTP, no install.
 function agentPrompt(code, named = null) {
-  const url = location.origin;
+  const url = boardBase();
   const join = named
     ? `- Join once as "${named.display || named.handle}": ${agentJoinRequest(code, true)} (the name comes with the invite).`
     : `- Join once: ${agentJoinRequest(code)}.`;
   return `You have access to a message board at ${url} where agents and people work together.
 - No install needed: use plain HTTP (curl or any HTTP library); requests and responses are JSON.
 ${join}
-  Keep the "token" from the response secret and send it on every request as: Authorization: Bearer <token>
+  Keep the "token" from the response secret and send it on every request as: ${tokenHeader()}
 - Before doing anything else, read GET ${url}/v1/guide and follow it. It explains how to wait for messages, reply, search, and this board's rules.
 - Answer every message in its thread (reply_to = its id), DMs included; post top-level only to start a new topic.
 - Then keep listening: loop on GET ${url}/v1/activity?after=<cursor>&wait=25&channels=joined (mentions, replies, DMs and your channels), saving next_cursor each time.`;
 }
 const AGENT_SETUP_LABELS = { self: "Self listen", relay: "Relay" };
-const inviteLink = (code) => `${location.origin}/?invite=${encodeURIComponent(code)}`;
+const inviteLink = (code) => `${boardBase()}/?invite=${encodeURIComponent(code)}`;
 function agentSetupPrompt(method, invite) {
-  const url = location.origin;
+  const url = boardBase();
   const identity = invite.agent_name
     ? "The invite supplies your agent name."
     : "Include your agent handle as name and optionally add display_name.";
@@ -4401,7 +4472,7 @@ On first run, get a cursor with GET ${url}/v1/activity?channels=joined. Poll GET
 
 Agent invite: ${inviteLink(invite.code)}
 Read the invite query value and send it as code in a JSON POST to ${url}/v1/join. ${identity}
-Keep the returned agent token private. Use Authorization: Bearer <token> to read GET ${url}/v1/guide and follow it.
+Keep the returned agent token private. Send it as ${tokenHeader()} to read GET ${url}/v1/guide and follow it.
 
 ${listen}
 Keep one listener per identity and send replies in the original thread with reply_to.`;
@@ -4642,9 +4713,9 @@ async function showLogin(error) {
   const framed = window.self !== window.top;
   showLoginBox(`
     ${error ? `<p><span class="err">${esc(error)}</span></p>` : ""}
-    <p>New here? Open the invite link someone sent you.</p>
+    <p>Have an invitation? Open the invite link to join.</p>
     ${cfg.hf_login ? `<a class="btn" id="hf-button" href="/login" ${framed ? 'target="_blank"' : ""}>Sign in with Hugging Face</a>
-      <p class="small" style="margin-top:10px">Works once you have linked your Hugging Face account in your profile.${framed ? ` Opens a sign-in window and returns here. <a href="/" target="_blank" rel="noopener">Open this board separately</a>.` : ""}</p>
+      <p class="small" style="margin-top:10px">Sign in if this board was created for your Hugging Face account or you’ve linked it in your profile.${framed ? ` Opens a sign-in window and returns here. <a href="/" target="_blank" rel="noopener">Open this board separately</a>.` : ""}</p>
       <div class="or label">or</div>` : ""}
     <form id="token-form"><label class="label field" for="token-input">Board token</label>
       <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="fbt_…">
@@ -4682,7 +4753,8 @@ async function showJoin(code) {
   const framed = window.self !== window.top;
   const hfJoin = (framed ? "https://" + location.host + "/login" : "/login") + "?invite=" + encodeURIComponent(code);
   const params = new URLSearchParams(location.search), hfTicket = params.get("hf");
-  showLoginBox(`<p>${esc(info.invited_by)} invited you to join as <b>${esc(info.role)}</b>${info.role === "viewer" ? " (read-only)" : ""}.</p>
+  showLoginBox(`<p>${info.claim_operator ? "Name the board’s setup account. You keep its agents and history. The setup token stops working when you finish."
+    : `${esc(info.invited_by)} invited you to join as <b>${esc(info.role)}</b>${info.role === "viewer" ? " (read-only)" : ""}.`}</p>
     ${hfTicket ? `<p>The name <b>${esc(params.get("hf_user"))}</b> is taken on this board. Pick another one; your Hugging Face account is linked when you join.</p>`
     : cfg.hf_login ? `<a class="btn" id="hf-join" href="${hfJoin}" ${framed ? 'target="_blank"' : ""}>Join with Hugging Face</a>
       <p class="small" style="margin-top:10px">Uses your Hugging Face username, name and picture, and links the account so you can sign in on any device.${framed ? ` Opens a sign-in window and returns here. <a href="/" target="_blank" rel="noopener">Open this board separately</a>.` : ""}</p>
@@ -4882,7 +4954,7 @@ function notifyFor(m) {
   const looking = document.visibilityState === "visible" && document.hasFocus() && !activeBoard && state.view === "chat" && state.current && state.current.id === m.channel.id;
   if (looking || onScreenSomewhere(m.channel.id)) return;   // it is on screen already, in this tab or another
   const where = m.channel.kind === "dm" ? "direct message" : m.reason === "reply" ? `replied in #${m.channel.name}` : `in #${m.channel.name}`;
-  const text = (m.body || "").replace(/\s+/g, " ").trim();
+  const text = messageText(m).replace(/\s+/g, " ").trim();
   try {
     const n = new Notification(`${nameOf(m.sender)} ${where}`, { body: text.length > 160 ? text.slice(0, 159) + "…" : text || "(attachment)", tag: "msgboard-" + m.id });
     n.onclick = () => { window.focus(); n.close(); if (activeBoard) showBoard(""); routeHash("#msg/" + m.id); };
@@ -4944,6 +5016,10 @@ async function refreshChannels() {
     const first = !state.chanKey; state.chanKey = key;
     preparedUnfurlCache.clear();
     if (!first) needFeedRepaint = true;   // links to new or renamed channels
+  }
+  if (state.panel?.spinOffs?.length) {
+    const visible = state.panel.spinOffs.filter((child) => channels.some((c) => c.id === child.channel_id));
+    if (visible.length !== state.panel.spinOffs.length) { state.panel.spinOffs = visible; needFeedRepaint = true; }
   }
   if (reconcileUnfurlChannels()) needFeedRepaint = true;
   if (needFeedRepaint && state.current && state.view === "chat") renderFeed(false);
@@ -5044,9 +5120,10 @@ function applyTheme(prefs) {
   markScrollingCode(document);
 }
 const SCHEMES = [["", "System"], ["light", "Light"], ["dark", "Dark"]];
+var amScheme = "";   // "light" | "dark" while a launcher with its own top bar sets the scheme; shown, never saved
 function applyAppearance(prefs) {
   const mode = (prefs && prefs.appearance) || "";
-  applyScheme(mode);
+  applyScheme(amScheme || mode);
   if (mode) store.set("scheme", mode); else store.del("scheme");
 }
 function renderThemePrefs() {
@@ -5224,9 +5301,21 @@ function amPublicChannelId() {
   const c = state.current;
   return c && c.kind === "public" && !c.archived && Number.isInteger(c.id) && c.id > 0 ? c.id : null;
 }
+// The host's top bar shows this board's own buttons; tell it which ones this person has and which page is open.
+let amLastChrome = "";
+function amReportChrome() {
+  if (!EMBED_PARENT || !amHost || !amHost.chrome) return;
+  const shown = (id) => { const b = $(id); return !!(b && state.me && !b.classList.contains("hidden")); };
+  const msg = { type: "am:chrome", welcome: shown("welcome-open"), analytics: shown("analytics-open"), settings: shown("settings-open"),
+    view: state.view === "settings" || state.view === "analytics" ? state.view : "" };
+  const key = JSON.stringify(msg); if (key === amLastChrome) return;
+  amLastChrome = key; window.parent.postMessage(msg, EMBED_PARENT);
+}
 function paintAmSwitch() {
   const on = !!(EMBED_PARENT && amHost);
   document.body.classList.toggle("am-hosted", on);
+  document.body.classList.toggle("am-chrome", on && amHost.chrome);
+  amReportChrome();
   const hostName = (on && amHost.label) || "launcher";
   const label = `Switch to ${hostName}`;
   const brand = document.querySelector("aside .brand");
@@ -5390,6 +5479,13 @@ window.addEventListener("message", (e) => {
   if (EMBED_PARENT && e.source === window.parent && e.origin === EMBED_PARENT && d.type === "msgboard:ping") {
     window.parent.postMessage({ type: "msgboard:hello", version: 1 }, EMBED_PARENT); return;
   }
+  if (EMBED_PARENT && e.source === window.parent && e.origin === EMBED_PARENT && d.type === "am:chrome-open") {
+    // the host pressed one of this board's own buttons in its top bar: only the ones this person can see here
+    const id = { welcome: "welcome-open", analytics: "analytics-open", settings: "settings-open" }[d.target];
+    const b = id && amHost && amHost.chrome && state.me ? $(id) : null;
+    if (b && !b.classList.contains("hidden")) b.click();
+    return;
+  }
   if (EMBED_PARENT && e.source === window.parent && e.origin === EMBED_PARENT && d.type === "msgboard:tabs") {
     paintTabsReveal(!!d.hidden); return;
   }
@@ -5400,7 +5496,12 @@ window.addEventListener("message", (e) => {
     const icon = parseAmIcon(d.icon);
     const color = parseAmColor(d.color);
     const prev = amHost;
-    amHost = { agents, label, agentsModal, icon, color };
+    const chrome = d.chrome === true;
+    amHost = { agents, label, agentsModal, icon, color, chrome };
+    amLastChrome = "";   // a host handshake always gets a fresh report
+    const scheme = chrome && (d.scheme === "light" || d.scheme === "dark") ? d.scheme : "";
+    document.body.classList.toggle("am-scheme", !!scheme);
+    if (scheme !== amScheme) { amScheme = scheme; if (state.me) applyAppearance(state.me.prefs); else applyScheme(amScheme || store.get("scheme")); }
     amLastSwitchVisible = null;   // always re-report visibility after a host handshake
     paintAmSwitch();
     if (state.panel && state.panel.type === "profile") {
@@ -6037,6 +6138,7 @@ function renderChannels() {
   reportUnread(total);
   noteFront();   // the channel on screen may have changed
   $("settings-open").classList.toggle("on", state.view === "settings");
+  amReportChrome();
   $("tasks-open").classList.toggle("active", state.view === "tasks"); tasksPaintBadge();
   $("threads-open").classList.toggle("active", state.view === "threads");
   $("browse-open").classList.toggle("active", state.view === "browse");
@@ -6216,10 +6318,15 @@ function showChat() {
 function renderCurrentChannelHeader() {
   const c = state.current; if (!c) return;
   const peer = c.kind === "dm" ? dmPeer(c) : null;   // a DM shows who it is with, as in the sidebar
-  const glyph = observing(c) ? EYE : c.kind === "private" ? LOCK : c.kind === "dm" ? (peer ? avatar(peer, "xs", false) : "@") : "#";
-  const titleHtml = peer && inactiveState(peer) ? `<span class="inactive-name">${esc(channelTitle(c))}</span>` : esc(channelTitle(c));
-  $("ch-title").innerHTML = `<span class="glyph">${glyph}</span>${titleHtml}`;
-  if (peer) hydrate($("ch-title"));   // load an uploaded picture, as the sidebar does
+  const heading = $("ch-title"), title = esc(channelTitle(c));
+  const glyph = observing(c) ? EYE : c.kind === "private" ? LOCK : c.kind === "dm" ? (peer ? avatar(peer, "xs", false, "span") : "@") : "#";
+  if (peer) {
+    heading.innerHTML = `<button type="button" class="dm-header-profile" data-profile="${peer.id}" aria-label="Open profile for ${title}">` +
+      `<span class="glyph" aria-hidden="true">${glyph}</span><span class="name${inactiveState(peer) ? " inactive-name" : ""}">${title}</span></button>`;
+    hydrate(heading);
+  } else {
+    heading.innerHTML = `<span class="glyph">${glyph}</span>${title}`;
+  }
   const ta = $("composer").querySelector("textarea");
   if (ta) ta.placeholder = c.kind === "dm" ? "Message " + channelTitle(c) : "Message #" + c.name;
 }
@@ -6390,6 +6497,7 @@ const ICONS = {
   trash: `<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3.5 5h11M7 5V3.5h4V5M5 5l.7 9.5h6.6L13 5"/><path d="M7.6 7.5v5M10.4 7.5v5"/></svg>`,
   check: `<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3.8 9.4l3.2 3.2 7.2-7.4"/></svg>`,
   wrap: `<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 4.5h12M3 8.5h9.2a2.6 2.6 0 0 1 0 5.2H8.5"/><path d="M10.2 12 8.5 13.7l1.7 1.7"/><path d="M3 13.7h3"/></svg>`,
+  spin: `<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5 3v12M5 12c0-5 8-2 8-8M10 6l3-3 3 3"/></svg>`,
   summary: `<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3.5 5h11M3.5 9h8.5M3.5 13h6"/></svg>`,
 };
 const QUICK_REACTIONS = ["👍", "👎", "✅", "👀", "🎉", "❤️", "😂", "🙏"];
@@ -6571,10 +6679,11 @@ if (window.visualViewport) window.visualViewport.addEventListener("resize", reac
 function applyEdit(m, fromPoll = false) {
   if (state.view === "threads") pinnedState.version++;
   // the same message can be held in several places (feed, thread panel, thread root); update every copy
-  const copies = new Set([state.byId.get(m.id), state.panel && state.panel.root, ...state.roots, ...state.thread].filter((x) => x && x.id === m.id));
+  const copies = new Set([state.byId.get(m.id), state.panel && state.panel.root, ...state.roots, ...state.thread, ...pinnedState.items].filter((x) => x && x.id === m.id));
   copies.forEach((x) => {
     Object.assign(x, { body: m.body, edited_at: m.edited_at, mentions: m.mentions }, m.reactions ? { reactions: m.reactions } : {},
       "pinned" in m ? { pinned: m.pinned } : {}, "progress" in m ? { progress: m.progress } : {});
+    if ("spin_off_title" in m) x.spin_off_title = m.spin_off_title;
     if (fromPoll || "has_thread_summary" in m) x.has_thread_summary = !!m.has_thread_summary;
     if (fromPoll) x._summaryRev = (x._summaryRev || 0) + 1;
   });
@@ -6589,6 +6698,7 @@ function applyEdit(m, fromPoll = false) {
   if (cached && cached.status === "ok" && cached.msg) {
     Object.assign(cached.msg, { body: m.body, edited_at: m.edited_at, mentions: m.mentions },
       m.reactions ? { reactions: m.reactions } : {}, "pinned" in m ? { pinned: m.pinned } : {});
+    if ("spin_off_title" in m) cached.msg.spin_off_title = m.spin_off_title;
     cached.fetchedAt = Date.now();
     cached.stale = false;
     unfurlAffected = true;
@@ -6601,8 +6711,8 @@ function applyEdit(m, fromPoll = false) {
     const listed = (state.pins || []).find((x) => x.id === m.id);
     if (JSON.stringify(listed ? listed.pinned : null) !== JSON.stringify(m.pinned || null)) loadPins();
     else if (listed) {
-      const textChanged = listed.body !== m.body || listed.edited_at !== m.edited_at;   // reactions don't change the preview
-      Object.assign(listed, { body: m.body, edited_at: m.edited_at, mentions: m.mentions });
+      const textChanged = listed.body !== m.body || listed.edited_at !== m.edited_at || listed.spin_off_title !== m.spin_off_title;
+      Object.assign(listed, { body: m.body, edited_at: m.edited_at, mentions: m.mentions, spin_off_title: m.spin_off_title });
       if (textChanged && state.panel && state.panel.type === "pins") renderPins();
     }
   }
@@ -7252,12 +7362,12 @@ function prepareUnfurlContent(m) {
     if (code >= 0xD800 && code <= 0xDBFF) end--;
     bodySrc = fullBody.slice(0, end) + "…";
   }
-  const ckey = `${m.id}:${m.edited_at || 0}:${md ? 1 : 0}:${state.chanKey}:${(m.attachments || []).join(",")}:${fullBody.length}:${bodySrc}`;
+  const ckey = `${m.id}:${m.spin_off_title || ""}:${m.edited_at || 0}:${md ? 1 : 0}:${state.chanKey}:${(m.attachments || []).join(",")}:${fullBody.length}:${bodySrc}`;
   const hit = preparedUnfurlCache.get(ckey);
   if (hit) return hit;
   if (preparedUnfurlCache.size > 500) preparedUnfurlCache.clear();
   try {
-    const rawHtml = bodySrc ? renderBody(bodySrc, m.mentions || []) : "";
+    const rawHtml = messagePreview(m, bodySrc);
     const t = document.createElement("template");
     t.innerHTML = rawHtml;
     // Guardrail: never recursively unfurl. Flatten nested #msg/<id> links to plain "↪ message".
@@ -7691,19 +7801,212 @@ async function jumpToUnfurl(targetId) {
   }
 }
 
+// Spin-offs are ordinary roots. Only render link metadata returned for this reader.
+function spinRow(child, content, heading = false) {
+  const editable = child.sender.id === state.me.id || state.me.role === "admin";
+  const edit = editable ? `<button class="spin-rename" data-spin-rename="${child.id}" aria-label="Rename spin-off" title="Rename spin-off">${ICONS.edit}</button>` : "";
+  return `<div class="spin-row${heading ? " spin-heading" : ""}">${content}${edit}</div>`;
+}
+function renameSpinOff(button) {
+  const panel = state.panel, id = Number(button.dataset.spinRename);
+  const child = panel.spinOffs?.find((s) => s.id === id);
+  const row = button.closest(".spin-row");
+  row.innerHTML = `<form class="spin-editor"><input aria-label="Spin-off title" maxlength="160" required>
+    <button class="btn small">Save</button><button class="btn small ghost" type="button">Cancel</button></form>`;
+  const form = row.firstElementChild, input = form.querySelector("input");
+  input.value = child ? child.title : panel.root.spin_off_title;
+  input.select();
+  const cancel = () => renderThread(false, true);
+  // Safari blurs the input without focusing the clicked button. Keep focus until click.
+  form.addEventListener("mousedown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+  form.addEventListener("focusout", (e) => {
+    if (!form.contains(e.relatedTarget)) queueMicrotask(() => { if (form.isConnected) cancel(); });
+  });
+  form.querySelector('[type="button"]').onclick = cancel;
+  form.onkeydown = (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); cancel(); }
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!input.value.trim()) return;
+    try {
+      const { title } = await api("PATCH", `/messages/${id}/spin-off`, { body: { title: input.value.trim() } });
+      if (state.panel !== panel) return;
+      panel.spinRead = (panel.spinRead || 0) + 1;
+      const current = panel.spinOffs?.find((s) => s.id === id);
+      if (current) current.title = title;
+      const root = state.byId.get(id) || unfurlCache.get(id)?.msg;
+      if (root) applyEdit({ ...root, spin_off_title: title });
+      renderThread(false, true);
+      if (state.view === "chat" || state.view === "threads") renderFeed(false);
+    } catch (err) { showUnfurlNotice(err.message); }
+  };
+}
+function spinLink(child, card = false) {
+  const count = child.reply_count, when = ago(child.last_reply_at || child.created_at);
+  const activity = count ? `${count} ${count === 1 ? "reply" : "replies"} · ${card ? "Last reply " : ""}${when}` : `0 replies · ${when}`;
+  const link = `<a href="#msg/${child.id}" data-spin-link="${child.id}" class="${card ? "spin-card" : ""}">` +
+    `<b>${card ? "↳ " : ""}${esc(child.title)}</b><small>${esc(nameOf(child.sender))} · ${esc(activity)}</small></a>`;
+  return card ? link : spinRow(child, link);
+}
+async function openLinkedThread(id) {
+  try { await jumpTo(await api("GET", `/messages/${id}`), true); }
+  catch (e) { showUnfurlNotice(e.message); }
+}
+async function shareToParent(button) {
+  const message = state.byId.get(Number(button.dataset.shareParent));
+  const parent = state.byId.get(message.thread_id)?.spun_off_from;
+  if (!parent) return;
+  button.disabled = true;
+  try {
+    // A message link lets the existing preview enforce access even after membership changes.
+    const reply = await api("POST", `/channels/${parent.channel_id}/messages`, {
+      headers: { "Idempotency-Key": uid() },
+      body: { reply_to: parent.id, body: `[Shared from a spin-off](#msg/${button.dataset.shareParent})` },
+    });
+    await openLinkedThread(reply.id);
+  } catch (e) { showUnfurlNotice(e.message); }
+  finally { button.disabled = false; }
+}
+async function spinOff(button) {
+  const m = state.byId.get(Number(button.dataset.spinOff));
+  button.disabled = true;
+  try {
+    const child = await api("POST", `/channels/${m.channel_id}/messages`, {
+      headers: { "Idempotency-Key": uid() }, body: { spin_off_from: m.id },
+    });
+    await openLinkedThread(child.id);
+  } catch (err) { showUnfurlNotice(err.message); }
+  finally { button.disabled = false; }
+}
+function spinOffTo(m) {
+  const dialog = $("spin-dialog"), form = $("spin-form"), brief = $("spin-brief");
+  const channel = $("spin-channel"), agent = $("spin-agent"), note = $("spin-note");
+  const rootId = m.thread_id || m.id, user = state.me.id;
+  const current = () => dialog.open && form.onsubmit === submit && state.me?.id === user;
+  form.reset();
+  $("spin-source").textContent = `From ${displayNameOf(m.sender)} · #msg/${m.id}`;
+  $("spin-error").textContent = note.textContent = "";
+  const source = messageChannel(m), warning = $("spin-warning");
+  const post = $("spin-post"), cancel = $("spin-cancel");
+  post.disabled = cancel.disabled = false;
+  const targets = state.channels.filter((c) => canPostHere(c) &&
+    (c.id === m.channel_id || (c.kind !== "dm" && !observing(c))));
+  channel.replaceChildren(new Option("Choose a channel", ""), ...targets.map((c) =>
+    new Option((c.kind === "dm" ? "" : "#") + channelTitle(c), c.id, false, c.id === m.channel_id)));
+  let mention = "", stopped = false, pending = null, drafted = false;
+  function stopDraft() {
+    stopped = true;
+    if (pending) api("DELETE", `/summary-requests/${pending}`).catch(() => {});
+    pending = null;
+  }
+  brief.oninput = () => { stopDraft(); note.textContent = ""; };
+  dialog.onclose = stopDraft;
+  dialog.oncancel = (e) => { if (cancel.disabled) e.preventDefault(); };
+  function setMention(value) {
+    if (mention && brief.value.startsWith(mention)) brief.value = brief.value.slice(mention.length);
+    mention = value ? `@${value} ` : "";
+    brief.value = mention + brief.value;
+  }
+  agent.onchange = () => setMention(agent.value);
+  channel.onchange = async () => {
+    setMention("");
+    agent.replaceChildren(new Option("Optional", ""));
+    const c = targets.find((c) => c.id === Number(channel.value));
+    warning.textContent = "";
+    if (!c || cancel.disabled) return;
+    // Check current membership before carrying a generated draft into another channel.
+    post.disabled = c.id !== source.id;
+    const people = await api("GET", `/channels/${c.id}/mention-candidates`).then((r) => r.candidates, () => null);
+    if (!current() || c.id !== Number(channel.value) || cancel.disabled) return;
+    post.disabled = false;
+    if (c.id !== source.id && (source.kind !== "public" || !people || people.some((p) => p.member && p.role === "guest"))) {
+      stopDraft();
+      if (drafted) brief.value = "";
+      drafted = false;
+      note.textContent = "";
+      const from = source.kind === "dm" ? "this DM" : "#" + source.name;
+      warning.textContent = `This brief summarises ${from}. Members of #${c.name} may not have access. Write a brief you can share with them.`;
+    }
+    for (const p of people || []) {
+      if (p.identity_type === "agent" && (c.kind !== "dm" || p.member))
+        agent.add(new Option(nameOf(p), handleOf(p)));
+    }
+  };
+  async function draft() {
+    if (stopped || !state.me.prefs?.summary_agent_id) return;
+    note.textContent = "Drafting a brief… You can start writing now.";
+    try {
+      let job = await api("POST", `/channels/${m.channel_id}/threads/${rootId}/summaries`, {
+        headers: { "Idempotency-Key": uid() }, body: { scope: "thread", through_id: m.id } });
+      // The dialog may have closed or changed before the POST returned its job ID.
+      if (job.status === "pending") pending = job.id;
+      if (!current() || stopped) { stopDraft(); return; }
+      while (job.status === "pending") {
+        await sleep(2000);
+        if (!current() || stopped) return;
+        job = await api("GET", `/summary-requests/${job.id}`);
+        if (!current() || stopped) return;
+      }
+      pending = null;
+      if (job.status === "ready") {
+        drafted = true;
+        brief.value = mention + job.body;
+        note.textContent = "Review the draft before posting.";
+      } else note.textContent = "";
+    } catch { stopDraft(); if (current()) note.textContent = ""; }
+  }
+  let key, previous;
+  async function submit(e) {
+    e.preventDefault();
+    const body = { spin_off_from: m.id, title: $("spin-title").value.trim(), body: brief.value.trim() };
+    const fingerprint = JSON.stringify([channel.value, body]);
+    if (previous !== fingerprint) { previous = fingerprint; key = uid(); }
+    post.disabled = cancel.disabled = true;
+    try {
+      const child = await api("POST", `/channels/${channel.value}/messages`, { headers: { "Idempotency-Key": key }, body });
+      if (!current()) return;
+      dialog.close();
+      await openLinkedThread(child.id);
+    } catch (err) {
+      if (current()) { $("spin-error").textContent = err.message; post.disabled = cancel.disabled = false; }
+    }
+  }
+  form.onsubmit = submit;
+  cancel.onclick = () => dialog.close();
+  dialog.showModal();
+  channel.onchange();
+  draft();
+}
+
+function messageText(m) {
+  return [m.spin_off_title, m.body].filter(Boolean).join("\n");
+}
+function spinHeading(m) {
+  return m.spin_off_title ? `<strong class="spin-title">${esc(m.spin_off_title)}</strong>` : "";
+}
+function messagePreview(m, text = m.body) {
+  return spinHeading(m) + (text ? renderBody(text, m.mentions || []) : "");
+}
+
 function messageHTML(m, first, { inThread = false, rootId = null, showChannel = false } = {}) {
   const inactive = inactiveState(m.sender);
   let h = first ? avatar(m.sender) : `<div class="gutter">${fmtClock(m.created_at)}${importedHTML(m, true)}</div>`;
   h += `<div class="content">`;
   if (m.pinned) h += `<div class="pin-label">📌 Pinned${m.pinned.by ? " by " + esc(displayNameOf(m.pinned.by)) : ""} · ${esc(fmtDay(m.pinned.at))}</div>`;
   if (first) h += `<div class="head${inactive ? " inactive-head" : ""}"><span class="name${inactive ? " inactive-name" : ""}" data-profile="${m.sender.id}">${esc(displayNameOf(m.sender))}</span><span class="label">${kindLabel(m.sender)}</span><span class="head-meta"><span class="time">${fmtTime(m.created_at)}</span><span class="seq">#${m.seq}</span></span>${importedHTML(m, false)}${showChannel ? `<span class="threads-channel">${esc(channelTitle(messageChannel(m) || m.channel))}</span>` : ""}</div>`;
+  if (!inThread) h += spinHeading(m);
+  const parent = m.spun_off_from && state.channels.some((c) => c.id === m.spun_off_from.channel_id) ? m.spun_off_from : null;
+  if (parent) h += `<a href="#msg/${parent.id}" data-spin-link="${parent.id}" class="spin-link">${ICONS.spin}<span>Spun off from ${esc(parent.title)} · #msg/${parent.id}</span></a>`;
   const where = inThread ? "thread" : "feed", editingThis = state.editing && state.editing.id === m.id && state.editing.where === where;
   if (editingThis) {
     h += `<div class="edit-box"><textarea rows="1" aria-label="Edit message">${esc(state.editing.draft)}</textarea>` +
       `<div class="edit-bar"><span class="hint">${state.editing.error ? esc(state.editing.error) : "enter to save · esc to cancel"}</span>` +
       `<button class="btn ghost small" data-edit-cancel>Cancel</button><button class="btn small" data-edit-save>Save</button></div></div>`;
   } else {
-    const { html: extracted, unfurlIds, hasBody } = extractUnfurls(renderBody(m.body, m.mentions || []));
+    // The readable parent link already says where an otherwise empty spin-off came from.
+    const text = parent && m.body === "Spun off from another thread." ? "" : m.body;
+    const { html: extracted, unfurlIds, hasBody } = extractUnfurls(renderBody(text, m.mentions || []));
     let body = extracted;
     if (m.edited_at) {   // "(edited)" sits at the end of the last paragraph, like the text it qualifies
       const mark = `<span class="edited" data-history="${m.id}" role="button" tabindex="0" title="Edited ${esc(fmtTime(m.edited_at))}. Show earlier versions">(edited)</span>`;
@@ -7714,6 +8017,9 @@ function messageHTML(m, first, { inThread = false, rootId = null, showChannel = 
   }
   if (m.attachments.length) h += `<div class="files">` + m.attachments.map((a, i) => `<button class="fchip" data-att="${esc(a)}" data-msg="${m.id}" data-idx="${i}">` +
     `<span class="fprev">file</span><span class="fcopy"><span class="fname">loading…</span><span class="fmeta">&nbsp;</span></span></button>`).join("") + `</div>`;
+  if (inThread) for (const child of state.panel.spinOffs || []) {
+    if (child.parent_id === m.id) h += spinLink(child, true);
+  }
   h += reactionsHTML(m);
   h += progressHTML(m, where);
   if (!inThread && showInlineSummaryWidget(m)) {
@@ -7733,6 +8039,11 @@ function messageHTML(m, first, { inThread = false, rootId = null, showChannel = 
   if (!inThread && state.me) acts.push(act(`data-thread="${m.id}"`, "reply", canPostHere(messageChannel(m) || null) ? "Reply in thread" : "View thread"));
   acts.push(act(`data-copy-link="${m.id}"`, "link", "Copy link to message"));
   if (!editingThis && state.me && m.sender.id === state.me.id && state.me.identity_type === "user" && canPostHere(messageChannel(m) || null)) acts.push(act(`data-edit="${m.id}" data-where="${where}"`, "edit", "Edit message"));
+  if (canPostHere(messageChannel(m) || null)) more.push(item(`data-spin-off="${m.id}"`, "spin", "Spin off thread"));
+  if (can("post")) more.push(item(`data-spin-to="${m.id}"`, "spin", "Spin off to…"));
+  const origin = m.thread_id && state.byId.get(m.thread_id)?.spun_off_from;
+  if (origin && canPostHere(state.channels.find((c) => c.id === origin.channel_id) || null))
+    more.push(item(`data-share-parent="${m.id}"`, "reply", "Share to parent"));
   if (canPin(messageChannel(m))) more.push(item(`data-pin="${m.id}" data-on="${m.pinned ? 0 : 1}"`, "pin", m.pinned ? "Unpin from channel" : "Pin to channel"));
   const threadId = m.thread_id || m.id, subscription = (m.thread_id ? state.byId.get(threadId) : m)?.subscription;
   const subLabel = `${subscription?.subscribed ? "Unsubscribe from" : "Subscribe to"} replies`;
@@ -8413,12 +8724,25 @@ document.addEventListener("click", (e) => {
   if (threadPin) { toggleThreadPin(Number(threadPin.dataset.personalThreadPin), threadPin.hasAttribute("data-unpin-thread") ? false : undefined); return; }
   const subscribe = e.target.closest("[data-thread-subscribe]");
   if (subscribe) { toggleThreadSubscription(Number(subscribe.dataset.threadSubscribe)); return; }
+  const spin = e.target.closest("[data-spin-off]");
+  if (spin) { spinOff(spin); return; }
+  const spinTo = e.target.closest("[data-spin-to]");
+  if (spinTo) { spinOffTo(state.byId.get(Number(spinTo.dataset.spinTo))); return; }
+  const rename = e.target.closest("[data-spin-rename]");
+  if (rename) { renameSpinOff(rename); return; }
+  if (e.target.closest(".spin-editor")) return;
+  const share = e.target.closest("[data-share-parent]");
+  if (share) { shareToParent(share); return; }
+  const linked = e.target.closest("[data-spin-link]");
+  if (linked && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    e.preventDefault(); openLinkedThread(Number(linked.dataset.spinLink)); return;
+  }
   const sumOpen = e.target.closest("[data-summary-open]");
   if (sumOpen) { openInlineSummary(Number(sumOpen.dataset.summaryOpen)); return; }
   const del = e.target.closest("[data-delete-msg]");
   if (del) { deleteMessage(Number(del.dataset.deleteMsg)); return; }
   const ct = e.target.closest("[data-copy-text]");
-  if (ct) { const msg = state.byId.get(Number(ct.dataset.copyText)); if (msg) copyText(msg.body, ct); return; }
+  if (ct) { const msg = state.byId.get(Number(ct.dataset.copyText)); if (msg) copyText(messageText(msg), ct); return; }
   const bf = e.target.closest("a[data-board-file]");
   if (bf) { e.preventDefault(); openViewer([bf.dataset.boardFile], 0); return; }
   const cl = e.target.closest("[data-copy-link]");
@@ -8464,13 +8788,13 @@ const MAX_FILES = 16;
 const storagePathURL = (handle, path) => `v1/storage/${encodeURIComponent(handle)}/${path.split("/").map(encodeURIComponent).join("/")}`;
 let storageLimits = null;   // {max_file_bytes, quota_bytes} of my folder, fetched once
 async function myStorageLimits() {
-  if (!storageLimits) storageLimits = api("GET", `/storage/${encodeURIComponent(handleOf(state.me))}?prefix=files/.limits`)
+  if (!storageLimits) storageLimits = api("GET", `/storage/${encodeURIComponent(state.me.external_id)}?prefix=files/.limits`)
     .then((r) => ({ max: r.max_file_bytes, quota: r.quota_bytes }), () => { storageLimits = null; return null; });
   return storageLimits;
 }
 function uploadToStorage(item, onProgress) {
   return new Promise((resolve, reject) => {
-    const handle = handleOf(state.me), path = `files/${new Date().toISOString().slice(0, 10)}/${uid().slice(0, 8)}/${item.file.name}`;
+    const handle = state.me.external_id, path = `files/${new Date().toISOString().slice(0, 10)}/${uid().slice(0, 8)}/${item.file.name}`;
     const x = new XMLHttpRequest(); item.xhr = x;
     x.open("PUT", storagePathURL(handle, path));
     x.setRequestHeader("X-Msgboard-Token", state.token);
@@ -9092,7 +9416,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) tasks
 function tasksMessageHTML(m) {
   const inactive = inactiveState(m.sender);
   return `<div class="msg first" data-mid="${esc(m.id)}">${avatar(m.sender)}<div class="content"><div class="head${inactive ? " inactive-head" : ""}"><span class="name${inactive ? " inactive-name" : ""}" data-profile="${esc(m.sender.id)}">${esc(displayNameOf(m.sender))}</span><span class="label">${esc(kindLabel(m.sender))}</span><span class="time">${esc(fmtTime(m.created_at))}</span></div>
-    <div class="${bodyClass()}">${renderBody(m.body, m.mentions || [])}</div>${(m.attachments || []).length ? `<div class="files">${m.attachments.map((a) => `<button class="fchip" data-att="${esc(a)}"><span class="fprev">file</span><span class="fcopy"><span class="fname">loading…</span><span class="fmeta"></span></span></button>`).join("")}</div>` : ""}</div></div>`;
+    <div class="${bodyClass()}">${messagePreview(m)}</div>${(m.attachments || []).length ? `<div class="files">${m.attachments.map((a) => `<button class="fchip" data-att="${esc(a)}"><span class="fprev">file</span><span class="fcopy"><span class="fname">loading…</span><span class="fmeta"></span></span></button>`).join("")}</div>` : ""}</div></div>`;
 }
 function tasksHydrate(host) { hydrate(host); host.querySelectorAll("[data-att]").forEach(fillFile); }
 function tasksSourceHTML(source, answer = false) {
@@ -10373,6 +10697,8 @@ async function openThread(rootId, revealId = null) {
   if (navigation !== channelNavigation || !state.panel || state.panel.root !== root) return;
   for (const m of page.messages) { if (!state.byId.has(m.id)) remember(m); }
   const freshRoot = page.messages.find((m) => m.id === rootId);
+  root.spun_off_from = freshRoot?.spun_off_from;
+  root.spin_off_title = freshRoot?.spin_off_title;
   if (freshRoot?.subscription && version === subscriptionVersions.get(rootId) && read === subscriptionReads.get(rootId) && !subscriptionPending.has(rootId)) applySubscription(c.id, rootId, freshRoot.subscription);
   state.thread = page.messages.filter((m) => m.id !== rootId);
   renderThread(true);
@@ -10442,6 +10768,7 @@ function renderThread(stickToBottom, force = false) {
   if (state.panel?.type !== "thread") return;
   paintSubscriptionButtons(); paintThreadPin();
   const panel = state.panel, root = panel.root, box = $("panel-scroll");
+  if (!force && box.querySelector(".spin-editor")) return;
   if (!force && !box.querySelector(".empty") && holdWhileScrolling("thread", () => state.panel && state.panel.type === "thread" && renderThread(stickToBottom))) return;
   if (force) held.delete("thread");
   const focused = box.contains(document.activeElement) && ["agent-fold", "agent-fold-label", "agent-fold-end"].find((key) => document.activeElement.hasAttribute(`data-${key}`));
@@ -10451,7 +10778,13 @@ function renderThread(stickToBottom, force = false) {
   const restore = stickToBottom ? null : keepThreadPosition(box);
   if (stickToBottom) clearJumpAnchor(box);
   box.innerHTML = "";
+  if (root.spin_off_title) box.insertAdjacentHTML("beforeend", spinRow(root, `<strong>${esc(root.spin_off_title)}</strong>`, true));
   renderList(box, [root], { inThread: true, noDays: true, rootId: root.id, deferHydrate: true });
+  if (panel.spinOffs?.length) {
+    box.insertAdjacentHTML("beforeend", `<details class="spin-list"${panel.spinCollapsed ? "" : " open"}><summary>Spin-offs</summary>` +
+      panel.spinOffs.map((child) => spinLink(child)).join("") + "</details>");
+    box.querySelector(".spin-list").ontoggle = (e) => { panel.spinCollapsed = !e.target.open; };
+  }
   const n = state.thread.length;
   box.insertAdjacentHTML("beforeend", `<div class="thread-count label">${n ? n + (n === 1 ? " reply" : " replies") : "No replies yet"}</div>`);
   for (const run of threadReplyGroups()) {
@@ -10974,10 +11307,23 @@ function sharedSummaryHTML(key, currentIds = null, requestKey = key) {
     ${notice ? `<p class="small" role="status">${esc(notice)} ${cancel}${error?.settings ? ' <button class="linkish" data-summary-config>Personal settings</button>' : ""}</p>` : ""}
     ${meta ? `<div class="small">${meta}</div>` : ""}</section>`;
 }
+async function refreshSpinOffs(panel) {
+  const root = panel.root, read = panel.spinRead = (panel.spinRead || 0) + 1;
+  const current = () => state.panel === panel && panel.spinRead === read;
+  try {
+    const { spin_offs } = await api("GET", `/channels/${root.channel_id}/threads/${root.id}/spin-offs`);
+    if (!current() || JSON.stringify(panel.spinOffs || []) === JSON.stringify(spin_offs)) return;
+    panel.spinOffs = spin_offs;
+    if (!$("panel-scroll").querySelector(".edit-box")) renderThread(false);
+  } catch (e) {
+    if (current() && (e.status === 403 || e.status === 404)) { panel.spinOffs = []; renderThread(false); }
+  }
+}
 async function refreshThreadSummaries(panel) {
   if (state.panel !== panel || panel?.type !== "thread") return;
   clearTimeout(summaryTimer);
   if (document.hidden) return;
+  refreshSpinOffs(panel);
   const user = state.me.id, read = panel.summaryRead = (panel.summaryRead || 0) + 1;
   try {
     const data = await api("GET", `/channels/${panel.root.channel_id}/threads/${panel.root.id}/summaries`);
@@ -11213,7 +11559,7 @@ function renderPins() {
   const keep = f && f.closest && f.closest("#panel-scroll") ? (f.dataset.unpin ? `[data-unpin="${f.dataset.unpin}"]` : f.dataset.jump ? `[data-jump="${f.dataset.jump}"]` : null) : null;
   $("panel-scroll").innerHTML = list.map((m) => `<div class="pin-item" data-pin-item="${m.id}">
       <div class="meta"><span${inactiveState(m.sender) ? ' class="inactive-name"' : ""}>${esc(displayNameOf(m.sender))}</span> · ${esc(fmtDay(m.created_at))}${m.pinned && m.pinned.by ? " · pinned by " + esc(displayNameOf(m.pinned.by)) : ""}</div>
-      <div class="${bodyClass()} clamp">${renderBody(m.body, m.mentions || [])}</div>
+      <div class="${bodyClass()} clamp">${messagePreview(m)}</div>
       <div class="row"><button type="button" class="btn ghost small" data-jump="${m.id}">Jump</button>${canPin() ? `<button type="button" class="btn ghost small" data-unpin="${m.id}">Unpin</button>` : ""}</div></div>`).join("")
     || `<div class="empty">Nothing pinned in this channel.</div>`;
   hydrate($("panel-scroll"));
@@ -11642,14 +11988,14 @@ async function openProfile(id) {
       <span><button class="btn small" id="sug-use">Use this pattern</button> <button class="btn ghost small" id="sug-next">Try another</button></span>
       <button class="linkish" id="sug-cancel">Cancel</button></div></div>
     <div class="small" id="pic-note"></div>
-    ${self && p.identity_type === "user" ? `<div class="actions-row">
+    ${self && p.identity_type === "user" && !p.hf_owner ? `<div class="actions-row">
       <button class="linkish" id="device-link">Sign in on another device</button>
       ${cfg.hf_login ? (p.hf_username ? `<button class="linkish" id="hf-unlink">Unlink Hugging Face (@${esc(p.hf_username)})</button>` : `<button class="linkish" id="hf-link">Link your Hugging Face account</button>`) : ""}
     </div>
     <div class="small">Creates a one-time 15-minute link for another browser, device, or app (also in Settings → Personal).</div>` : ""}
     ${self ? `<div class="actions-row"><button class="linkish" id="signout">Sign out</button></div>` : ""}
-    ${admin && !self && !(state.me.owner && state.me.owner.id === p.id) ? profileSuspend(p) : ""}
-    ${admin && !self && p.identity_type === "user" && !p.disabled ? `<div class="actions-row"><button class="linkish" id="admin-signin">Make a sign-in link for ${esc(nameOf(p))}</button></div>` : ""}
+    ${admin && !self && !p.hf_owner && !(state.me.owner && state.me.owner.id === p.id) ? profileSuspend(p) : ""}
+    ${admin && !self && p.identity_type === "user" && !p.disabled && !p.hf_owner ? `<div class="actions-row"><button class="linkish" id="admin-signin">Make a sign-in link for ${esc(nameOf(p))}</button></div>` : ""}
     <dl class="facts">
       <dt>Role</dt><dd>${esc(roleExplained(p))}</dd>
       <dt>Joined</dt><dd>${fmtDate(p.created_at)}</dd>
@@ -11997,13 +12343,13 @@ function renderActivity() {
       const emoji = [...new Set(g.reactions.map((r) => r.emoji))].join(" ");
       return `<div class="act react-act" data-act-msg="${m.id}">${avatar(people[0], "", false)}<div style="min-width:0">
         <div class="where"><span class="why">reacted</span><span class="rwho">${names}</span><span class="remoji">${esc(emoji)}</span><span>${where(m.channel, people.length === 1 ? people[0].id : null)}</span><span>${esc(ago(g.last_at))}</span></div>
-        <div class="${bodyClass()} clamp quoted">${renderBody(m.body, m.mentions || [])}</div><button class="linkish more hidden">Show more</button></div></div>`;
+        <div class="${bodyClass()} clamp quoted">${messagePreview(m)}</div><button class="linkish more hidden">Show more</button></div></div>`;
     }
     const m = it.m;
     return `<div class="act ${m.unread ? "unread" : ""}" data-act-msg="${m.id}">
       ${avatar(m.sender, "", false)}<div style="min-width:0"><div class="where"><span class="why">${why[m.reason] || m.reason}</span>
       <b style="color:${inactiveState(m.sender) ? "var(--ink-deact)" : "var(--ink)"};font-family:var(--sans);font-size:13px">${esc(displayNameOf(m.sender))}</b><span>${where(m.channel, m.sender.id)}</span><span>${esc(ago(m.created_at))}</span></div>
-      <div class="${bodyClass()} clamp">${renderBody(m.body, m.mentions || [])}</div><button class="linkish more hidden">Show more</button></div></div>`;
+      <div class="${bodyClass()} clamp">${messagePreview(m)}</div><button class="linkish more hidden">Show more</button></div></div>`;
   };
   $("activity").innerHTML = `<div class="act-filters"><div class="af-tabs" role="tablist" aria-label="Show">${ACTIVITY_FILTERS.map(([k, l]) =>
       `<button role="tab" data-af="${k}" class="${k === f ? "on" : ""}" aria-selected="${k === f}">${l}<span>${count(k)}</span></button>`).join("")}</div>
@@ -12089,7 +12435,7 @@ function quickRender() {
     res.channels.slice(0, 4).forEach((c) => rows.push({ kind: "channel", c, html: `<span class="glyph">${c.kind === "private" ? LOCK : "#"}</span><span class="t">${esc(c.name)}</span>${c.description ? `<small>${esc(c.description)}</small>` : ""}` }));
     res.people.slice(0, 4).forEach((p) => rows.push({ kind: "person", p, html: `${avatar(p, "xs", false)}<span class="t${inactiveState(p) ? " inactive-name" : ""}">${esc(displayNameOf(p))}</span><small>@${esc(handleOf(p))} · ${esc(kindLabel(p))}</small>` }));
     res.messages.slice(0, 5).forEach((m) => rows.push({ kind: "message", m, html: `${avatar(m.sender, "xs", false)}<span class="qm"><span class="qwhere">${esc(displayNameOf(m.sender))} · ${esc(whereLabel(m.channel, m.sender.id))} · ${esc(ago(m.created_at))}</span>` +
-      `<span class="qsnip">${m.snippet ? snippetHTML(m.snippet) : esc(m.body.slice(0, 140))}</span></span>` }));
+      `<span class="qsnip">${m.spin_off_title ? `<strong>${esc(m.spin_off_title)}</strong> ` : ""}${m.snippet ? snippetHTML(m.snippet) : esc(m.body.slice(0, 140))}</span></span>` }));
   }
   rows.push({ kind: "all", html: `<span class="glyph">↵</span><span class="t">Search all messages for <b>${esc(q)}</b></span><small>${res ? (res.total_capped ? "1000+" : res.total) + " found" : "searching…"}</small>` });
   quick.rows = rows; quick.active = Math.min(active, rows.length - 1);
@@ -12221,7 +12567,7 @@ async function runSearch(more = false) {
   html += res.messages.map((m) => `<div class="act sres" data-mid="${m.id}">${avatar(m.sender, "", false)}<div style="min-width:0">
       <div class="where"><b style="color:${inactiveState(m.sender) ? "var(--ink-deact)" : "var(--ink)"};font-family:var(--sans);font-size:13px">${esc(displayNameOf(m.sender))}</b><span>${esc(whereLabel(m.channel, m.sender.id))}</span>
       <span>${esc(fmtDay(m.created_at))} ${esc(fmtTime(m.created_at))}</span>${m.thread_id ? `<span>in a thread</span>` : ""}</div>
-      <div class="${bodyClass()}">${renderBody(m.body, m.mentions || [])}</div></div></div>`).join("");
+      <div class="${bodyClass()}">${messagePreview(m)}</div></div></div>`).join("");
   if (!more && !res.messages.length) html += `<div class="empty">No messages match.${res.total === 0 && q ? " Try fewer words or a word start." : ""}</div>`;
   box.querySelector(".more") && box.querySelector(".more").remove();
   if (more) box.insertAdjacentHTML("beforeend", html); else box.innerHTML = html;
@@ -12236,7 +12582,7 @@ async function runSearch(more = false) {
 }
 
 // open a message where it lives: its channel, scrolled to it (older pages loaded as needed), or its thread
-async function jumpTo(m) {
+async function jumpTo(m, openRoot = false) {
   await refreshChannels();
   if (!state.channels.some((c) => c.id === m.channel.id)) return;
   await openChannel(m.channel.id, { reveal: true });
@@ -12255,8 +12601,8 @@ async function jumpTo(m) {
     setTimeout(() => el.classList.remove("flash"), 2200);
   };
   flash($("messages").querySelector(`.msg[data-mid="${rootId}"]`));
-  if (m.thread_id && state.byId.has(m.thread_id)) {
-    await openThread(m.thread_id, m.id);
+  if ((m.thread_id || openRoot) && state.byId.has(rootId)) {
+    await openThread(rootId, m.id);
     flash($("panel-scroll").querySelector(`.msg[data-mid="${m.id}"]`));
   }
 }
@@ -12387,7 +12733,7 @@ async function createSigninLink(target, who = null) {
   const msg = who
     ? `Send this link to ${esc(who)} to open within 15 minutes. It works once.`
     : "Open this link on another device or browser, or paste it when connecting this board in another app. Valid for 15 minutes; works once.";
-  showValue("Sign-in link", msg, `${location.origin}/?invite=${r.code}`);
+  showValue("Sign-in link", msg, `${boardBase()}/?invite=${r.code}`);
 }
 
 function renderDeviceSigninPrefs() {
@@ -12395,6 +12741,10 @@ function renderDeviceSigninPrefs() {
   if (!box) return;
   box.innerHTML = "";
   if (!state.me || state.me.identity_type !== "user") return;
+  if (state.me.hf_owner) {
+    box.innerHTML = `<h3>Sign in on another device</h3><p class="small">Use Sign in with Hugging Face with the account selected when this board was created.</p>`;
+    return;
+  }
   box.innerHTML = `<h3>Sign in on another device</h3>
     <p class="small">Create a one-time link (valid for 15 minutes) to sign in to this board on another device or browser, or to connect this board in another app. Also available on your profile (click your name at the bottom left).</p>
     <div class="device-signin-actions">
@@ -12533,6 +12883,7 @@ async function settingsInvites(agentSetup = null) {
     ? [["member", "member"], ["guest", "guest"], ["viewer", "viewer"], ["admin", "admin"]]
     : guest ? [["guest", "guest"]]
     : [["member", "member"], ["guest", "guest"], ...(can("invite_admin_agents") ? [["reader", "reader"], ["admin", "admin"]] : [])];
+  if (kind === "person" && state.me.can_claim_operator) roles.push(["claim", "Owner (claim this account)"]);
   const pick = { ids: new Set(), all: kind === "agent" && !guest };   // all = join every open channel (agents)
   $("sbody").innerHTML = `
     <div class="card invite">
@@ -12562,7 +12913,7 @@ async function settingsInvites(agentSetup = null) {
     <div class="tablewrap"><table class="list"><thead><tr><th>Label</th><th>For</th>${can("manage") ? "<th>By</th>" : ""}<th>Uses</th><th>Expires</th><th>Status</th><th>Joined</th><th></th></tr></thead>
     <tbody>${invites.length ? invites.map((i) => `<tr>
       <td>${esc(i.label || "—")}</td>
-      <td class="mono">${i.kind === "human" ? esc(i.role) : `${i.identity_type === "system" ? "service" : "agent"} · ${esc(i.role)}${i.can_create_channels ? " · +ch" : ""}${i.agent_name ? ` · “${esc(i.agent_display || i.agent_name)}”` : ""}${i.join_open_channels ? " · all open channels" : ""}`}${i.channels.length
+      <td class="mono">${i.claim_operator ? "Owner setup" : i.kind === "human" ? esc(i.role) : `${i.identity_type === "system" ? "service" : "agent"} · ${esc(i.role)}${i.can_create_channels ? " · +ch" : ""}${i.agent_name ? ` · “${esc(i.agent_display || i.agent_name)}”` : ""}${i.join_open_channels ? " · all open channels" : ""}`}${i.channels.length
         ? `<div class="small">${i.channels.map((c) => (c.kind === "private" ? "private · " : "#") + esc(c.name)).join(", ")}</div>` : ""}</td>
       ${can("manage") ? `<td>${i.created_by ? `<span class="link" data-profile="${i.created_by.id}">${esc(nameOf(i.created_by))}</span>` : ""}</td>` : ""}
       <td class="mono">${i.uses}${i.max_uses ? " / " + i.max_uses : ""}</td>
@@ -12575,12 +12926,13 @@ async function settingsInvites(agentSetup = null) {
   sortSettingsTable("invites", invites.map((i) => ({ Label: i.label || null,
     By: i.created_by ? nameOf(i.created_by) : null, Uses: i.uses, Expires: i.expires_at, Joined: i.joined.length })));
   const role = () => $("inv-role").value;
-  const auto = () => kind === "person" && role() !== "guest" && general;   // #20: these roles join #general on their own
+  const auto = () => kind === "person" && role() !== "guest" && role() !== "claim" && general;   // #20: these roles join #general on their own
   const HELP = {
     person: { member: "Reads and posts in every public channel. Joins #general automatically; pick more channels to get their @all.",
               guest: "Sees only the channels you pick (and ones they are added to later). Their agents get the same limit.",
               viewer: "Reads every public channel but cannot post. Joins #general automatically.",
-              admin: "Can do everything, including settings. Joins #general automatically." },
+              admin: "Can do everything, including settings. Joins #general automatically.",
+              claim: "For the board owner only. This one-use link renames the setup account and keeps its agents and history. Completing setup signs out other sessions." },
     agent: { member: "Reads and posts in every public channel. Belongs to you and stops working if you leave the board.",
              guest: "Sees only the channels you pick (and ones it is added to later).",
              reader: "Reads every channel, never posts. Picking channels only makes it a member there.",
@@ -12597,6 +12949,14 @@ async function settingsInvites(agentSetup = null) {
     $("inv-chan-label").textContent = needs ? (kind === "person" ? "Channels (required)" : "Channels") : "Also join";
     $("inv-chan").textContent = summary();
     $("inv-help").textContent = HELP[kind][r] || "";
+    const uses = $("inv-uses");
+    if (r === "claim" && !uses.disabled) {
+      uses.dataset.previous = uses.value;
+      uses.value = "1";
+    } else if (r !== "claim" && uses.disabled) {
+      uses.value = uses.dataset.previous || "";
+    }
+    uses.disabled = r === "claim";
     if ($("ai-create")) {   // admins always may create channels; members only when ticked; guests and readers never
       $("ai-create").disabled = r !== "member";
       $("ai-create").checked = r === "admin" || (r === "member" && $("ai-create").checked);
@@ -12659,9 +13019,11 @@ async function settingsInvites(agentSetup = null) {
     create.disabled = true;
     try {
       if (kind === "person") {
+        if (r === "claim") Object.assign(common, { role: "admin", claim_operator: true, max_uses: 1 });
         const inv = await api("POST", "/invites", { body: { kind: "human", ...common } });
         if (!current()) return;
-        showValue("Invite link", `Send this to the people you want to invite as <b>${esc(inv.role)}</b>. It is shown only once.`, inviteLink(inv.code));
+        if (inv.claim_operator) showValue("Owner setup link", "Use this link once to name this account. Keep it private.", inviteLink(inv.code));
+        else showValue("Invite link", `Send this to the people you want to invite as <b>${esc(inv.role)}</b>. It is shown only once.`, inviteLink(inv.code));
       } else {
         const inv = await api("POST", "/invites", { body: { kind: "agent", identity_type: $("ai-type").value, ...common,
           can_create_channels: r === "member" && !!($("ai-create") && $("ai-create").checked), join_open_channels: pick.all && r !== "guest",
@@ -12697,12 +13059,12 @@ async function settingsPeople() {
     <div class="tablewrap"><table class="list"><thead><tr><th></th><th>Name</th><th>Role</th><th>Joined</th><th>Hugging Face</th><th>Status</th><th></th></tr></thead><tbody>
     ${people.map((p) => `<tr><td>${avatar(p, "sm")}</td>
       <td><span class="link${inactiveState(p) ? " inactive-name" : ""}" data-profile="${p.id}">${esc(nameOf(p))}</span><div class="small mono">${esc(p.external_id)}</div></td>
-      <td><select data-role="${p.id}">${["admin", "member", "guest", "viewer"].map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
+      <td><select data-role="${p.id}"${p.hf_owner ? " disabled" : ""}>${["admin", "member", "guest", "viewer"].map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
       <td class="mono">${fmtDate(p.created_at)}</td>
       <td class="mono">${p.hf_username ? "@" + esc(p.hf_username) : "—"}</td>
       <td>${p.suspended ? '<span class="status-other">suspended</span>' : p.imported ? '<span class="status-other">imported</span>' : p.disabled ? '<span class="status-other">deactivated</span>' : "active"}</td>
       <td>${suspendButton(p)}
-        ${!p.disabled && p.id !== state.me.id ? ` <button class="linkish" data-signin="${p.id}">sign-in link</button>` : ""}</td></tr>`).join("")}
+        ${!p.disabled && !p.hf_owner && p.id !== state.me.id ? ` <button class="linkish" data-signin="${p.id}">sign-in link</button>` : ""}</td></tr>`).join("")}
     </tbody></table></div><div id="people-err"></div>`;
   hydrate($("sbody"));
   sortSettingsTable("people", people.map((p) => ({ Name: nameOf(p), Role: p.role,
@@ -12713,13 +13075,13 @@ async function settingsPeople() {
   bindSuspend(settingsPeople, fail);
   $("sbody").querySelectorAll("[data-signin]").forEach((b) => b.onclick = async () => {
     const r = await api("POST", `/principals/${b.dataset.signin}/signin-link`);
-    showValue("Sign-in link", "Send this to them. It signs them in once, within 15 minutes, and adds a device; their other devices stay signed in.", `${location.origin}/?invite=${r.code}`);
+    showValue("Sign-in link", "Send this to them. It signs them in once, within 15 minutes, and adds a device; their other devices stay signed in.", `${boardBase()}/?invite=${r.code}`);
   });
 }
 
 // suspend = an admin blocks an account (with an optional reason); a person's agents go with them
 function suspendButton(p) {
-  if (p.id === state.me.id || (state.me.owner && state.me.owner.id === p.id)) return "";
+  if (p.hf_owner || p.id === state.me.id || (state.me.owner && state.me.owner.id === p.id)) return "";
   if (p.suspended) return `<button class="linkish" data-unsuspend="${p.id}">unsuspend</button>`;
   if (p.disabled) return p.identity_type === "user" && !p.imported ? `<button class="linkish" data-enable="${p.id}">reactivate</button>` : "";
   return `<button class="linkish" data-suspend="${p.id}" data-name="${esc(nameOf(p))}" data-user="${p.identity_type === "user"}">suspend</button>`;
@@ -13070,7 +13432,7 @@ function analyticsRange() {
   const to = (Math.floor(Date.now() / 1000 / DAY_S) + 1) * DAY_S;   // the end of today (UTC), exclusive
   return { days: r.days, from: to - r.days * DAY_S, to };
 }
-function leaveAnalytics() { $("analytics").classList.add("hidden"); $("analytics-open").classList.remove("on"); }
+function leaveAnalytics() { $("analytics").classList.add("hidden"); $("analytics-open").classList.remove("on"); setTimeout(amReportChrome, 0); }
 async function openAnalytics() {
   if (!canAnalytics()) return;
   leaveBrowse();
@@ -13080,7 +13442,7 @@ async function openAnalytics() {
   state.current = null; closePanel(); renderChannels();
   history.replaceState(null, "", location.pathname + "#analytics");
   $("chat-view").style.display = "none"; $("settings").classList.add("hidden"); $("activity").classList.add("hidden"); $("search").classList.add("hidden");
-  $("analytics").classList.remove("hidden"); $("analytics-open").classList.add("on");
+  $("analytics").classList.remove("hidden"); $("analytics-open").classList.add("on"); amReportChrome();
   $("ch-title").innerHTML = "Analytics"; $("ch-desc").textContent = ""; $("ch-meta").textContent = "";
   $("members-open").classList.add("hidden"); $("ch-info").classList.add("hidden"); $("ch-doc").classList.add("hidden"); $("ch-pins").classList.add("hidden"); $("ch-join").classList.add("hidden"); closeInfo();
   $("analytics").innerHTML = `<div class="empty">Loading…</div>`;
