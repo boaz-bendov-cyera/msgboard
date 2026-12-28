@@ -33,6 +33,7 @@ def test_suggested_responder_picks_who_answers_a_person_in_a_thread(env):
     assert suggested(review, among=("alpha", "gamma", "beta")) == set()
     # A reviewer who posted last becomes the fallback; an explicit mention overrides it.
     assert suggested(ana.post(cid, "Anything else?", reply_to=tid)) == {"rev"}
+    assert suggested(ana.post(cid, "What does `@alpha @all` do?", reply_to=tid)) == {"rev"}
     assert suggested(ana.post(cid, "@alpha please cut the tag", reply_to=tid)) == {"alpha"}
     assert suggested(ana.post(cid, "@alpha and @beta, compare notes", reply_to=tid)) == {"alpha", "beta"}
     # Group tags address every agent they reach; personal names beat group tags in the same message.
@@ -104,6 +105,9 @@ def test_suggested_responder_needs_an_active_owner(env):
     env.op.update_identity(owners["eve"][0]["id"], role="viewer")    # a viewer cannot own a member agent
     assert suggested("Anyone?", among=("alpha",)) == {"alpha"}
     assert suggested("@delta can you check?", among=("alpha",)) == set()   # named: no fallback
+    env.op.update_channel(cid, posting_mode="human_only")
+    assert suggested("@alpha can you check?", among=("alpha",)) == set()
+    assert suggested("Anyone still able to reply?", among=("alpha",)) == set()
 
 
 def test_suggested_responder_does_not_read_thread_history(env):

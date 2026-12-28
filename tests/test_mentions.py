@@ -112,6 +112,34 @@ def test_group_mentions(env):
     assert outsider.activity_page(0)["messages"] == []
 
 
+def test_mentions_skip_markdown_code(env):
+    cid = env.op.create_channel("general")["id"]
+    _, _, bob = env.human("bob")
+    _, _, bot = env.agent("bot", channels=["general"])
+    for body in (
+        "example: `@bob @all`",
+        "example: ``a ` @bob @agents ` b``",
+        "example: ````@bob @all````",
+        "```text\n@bob @all\n```",
+        "~~~\n@bob @all\n~~~",
+        "example:\n```\n@bob\n\n@all",
+    ):
+        assert env.op.post(cid, body)["mentions"] == [], body
+
+    msg = env.op.post(cid, "see`@bot @all`@bob")
+    assert [m["external_id"] for m in msg["mentions"]] == ["bob"]
+    assert [(m["id"], m["reason"]) for m in bob.activity()] == [(msg["id"], "mention")]
+    assert bot.activity_page(0)["messages"] == []
+    assert [m["external_id"] for m in env.op.post(cid, "~~~\n@bob\n~~~\n@agents")["mentions"]] == ["bot"]
+
+    assert env.op.edit(cid, msg["id"], "see `@bob`")["mentions"] == []
+    restored = env.op.edit(cid, msg["id"], "see @bob")
+    assert [m["external_id"] for m in restored["mentions"]] == ["bob"]
+
+    for body in ("- use ` as delimiter\n- @bob `review` this", "# it`s done\n@bob `x`"):
+        assert [m["external_id"] for m in env.op.post(cid, body)["mentions"]] == ["bob"], body
+
+
 def test_group_mentions_reach_only_channel_members(env):
     gen = env.op.create_channel("general")
     _, _, ana = env.human("ana")
@@ -372,4 +400,72 @@ def test_activity_unread_tab(env, tmp_path):
         assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert phone.locator("#act-read-all").bounding_box()["y"] >= ptabs.bounding_box()["y"] + ptabs.bounding_box()["height"]
         phone.screenshot(path=str(tmp_path / "unread-phone.png"))
+        browser.close()
+
+
+def test_activity_all_clamp_batching(env):
+    """Activity clamping shows Show more only on overflowing rows (messages and reactions), toggles cleanly
+    without navigating, and batches layout reads before DOM writes when switching to All."""
+    import json
+    import os
+    import pytest
+    pw = pytest.importorskip("playwright.sync_api")
+    gen = env.op.create_channel("general")
+    _, _, ana = env.human("ana")
+    _, token, me = env.human("me")
+    tall_lines = "\n".join(f"line {n} of a multi-line update for @me" for n in range(1, 9))
+    last = None
+    for i in range(40):
+        last = ana.post(gen["id"], f"tall mention {i}\n{tall_lines}")
+    for i in range(10):
+        last = ana.post(gen["id"], f"@me short note {i}")
+    for i in range(20):
+        own = me.post(gen["id"], f"own tall post {i}\n{tall_lines}")
+        ana.react(gen["id"], own["id"], "👍")
+    me.mark_read(gen["id"], last["seq"])
+    ana.post(gen["id"], "@me one unread ping")
+
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        ctx = browser.new_context(viewport={"width": 1160, "height": 820})
+        ctx.add_init_script(
+            "localStorage.setItem('msgboard:token', " + json.dumps(token) + ");"
+            "localStorage.setItem('msgboard:activity-filter', 'unread');"
+        )
+        ctx.route("https://cdnjs.cloudflare.com/**", lambda route: route.abort())
+        page = ctx.new_page()
+        cdp = ctx.new_cdp_session(page)
+        cdp.send("Performance.enable")
+        page.goto(env.url + "/#activity")
+        pw.expect(page.locator("#activity .act")).to_have_count(1)
+        pw.expect(page.locator('[data-af="all"]')).to_have_text("All71")
+
+        def metrics():
+            return {m["name"]: m["value"] for m in cdp.send("Performance.getMetrics")["metrics"]}
+
+        before = metrics()
+        page.locator('[data-af="all"]').click()
+        pw.expect(page.locator("#activity .act")).to_have_count(71)
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        after = metrics()
+
+        # 60 overflowing rows (40 tall mentions + 20 tall reactions) must not trigger one layout/style pass each
+        assert after["LayoutCount"] - before["LayoutCount"] < 20
+        assert after["RecalcStyleCount"] - before["RecalcStyleCount"] < 20
+        pw.expect(page.locator("#activity .act .more:not(.hidden)")).to_have_count(60)
+        pw.expect(page.locator("#activity .act .more.hidden")).to_have_count(11)
+
+        # Show more / Show less works on both message rows and reaction rows without leaving Activity
+        for selector in ("#activity .act:not(.react-act) .more:not(.hidden)", "#activity .act.react-act .more:not(.hidden)"):
+            btn = page.locator(selector).first
+            body = btn.locator("xpath=preceding-sibling::div[contains(@class, 'body')]")
+            clamped_h = body.evaluate("el => el.clientHeight")
+            btn.click()
+            pw.expect(btn).to_have_text("Show less")
+            assert not body.evaluate("el => el.classList.contains('clamp')")
+            assert body.evaluate("el => el.clientHeight") > clamped_h
+            assert page.evaluate("() => state.view") == "activity"
+            btn.click()
+            pw.expect(btn).to_have_text("Show more")
+            assert body.evaluate("el => el.classList.contains('clamp')")
         browser.close()
