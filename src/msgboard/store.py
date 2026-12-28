@@ -1311,10 +1311,8 @@ def set_hf_username(conn, principal_id: int, username: str | None, now: float, s
     if owner and (is_setup or sub == owner["sub"]
                   or (username and username.lower() == owner["username"].lower())):
         raise forbidden("the board owner's Hugging Face account is fixed at creation")
-    if username:
-        taken = _handle_taken(conn, username, principal_id) if is_setup else _reserved_handle(conn, username)
-        if taken:
-            raise conflict("hf_linked_elsewhere", "that handle belongs to another board account")
+    if username and not is_setup and _reserved_handle(conn, username):
+        raise conflict("hf_linked_elsewhere", "that handle belongs to the board owner")
     _save_hf_username(conn, principal_id, username, now)
 
 
@@ -4646,8 +4644,9 @@ def _storage_account(conn, handle: str):
     # Links posted before setup finished still point at the original account's files.
     if handle == "operator":
         return setup_account(conn)
-    return conn.execute("SELECT * FROM principals WHERE external_id = ? OR hf_username = ?",
-                        (handle, handle)).fetchone()
+    # An HF login alias must never shadow another account's actual folder.
+    row = conn.execute("SELECT * FROM principals WHERE external_id = ? ORDER BY id LIMIT 1", (handle,)).fetchone()
+    return row or conn.execute("SELECT * FROM principals WHERE hf_username = ?", (handle,)).fetchone()
 
 
 def storage_owner(conn, p: Principal, handle: str, write: bool, shared_path: str | None = None) -> sqlite3.Row:

@@ -320,9 +320,12 @@ def test_claim_invalidates_pending_profile_links(space):
     assert oauth(space, space.get("/login").headers["location"], "code-bob").status_code == 404
 
 
-def test_join_with_hf_when_the_name_is_taken_asks_for_another(space):
-    join_person(space, "alice-hf")
-    code = person_invite(space)
+@pytest.mark.parametrize("claim", [False, True])
+def test_join_with_hf_when_the_name_is_taken_asks_for_another(space, claim):
+    member = {"X-Msgboard-Token": join_person(space, "alice-hf")["token"]}
+    path = "/v1/storage/alice-hf/note.txt"
+    space.put(path, headers=member, content=b"member file").raise_for_status()
+    code = person_invite(space, role="admin", claim_operator=True) if claim else person_invite(space)
     page = oauth(space, space.get("/login", params={"invite": code}).headers["location"], "code-alice")
     assert page.status_code == 303
     q = parse_qs(urlparse(page.headers["location"]).query)
@@ -336,6 +339,9 @@ def test_join_with_hf_when_the_name_is_taken_asks_for_another(space):
     assert joined.status_code == 201
     me = space.get("/v1/me", headers={"X-Msgboard-Token": joined.json()["token"]}).json()
     assert (me["external_id"], me["display_name"], me["hf_username"]) == ("alice2", "Alice A", "alice-hf")
+    assert space.get(path, headers=member).content == b"member file"
+    space.put(path, headers=member, content=b"updated").raise_for_status()
+    assert space.get(path, headers=member).content == b"updated"
     assert space.post("/v1/join/hf", json={"ticket": ticket, "name": "alice3"}).status_code == 410   # single use
     assert space.post("/v1/join/hf", json={"ticket": "forged", "name": "alice3"}).status_code == 410
 
