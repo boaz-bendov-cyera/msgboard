@@ -8,13 +8,17 @@ import logging
 import mimetypes
 import os
 import random
+import re
 import shutil
 import sqlite3
+import struct
 import threading
 import time
 import tempfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
+from functools import cache
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -225,7 +229,6 @@ class Board:
             conn = self.db._writer_conn
             conn.execute("BEGIN IMMEDIATE")
             try:
-                store.retire_bootstrap_operator(conn, time.time())
                 store.backfill_mentions(conn)
                 store.backfill_mentioned_as(conn)
                 conn.execute("COMMIT")
@@ -364,6 +367,39 @@ async def _json_body(request: Request, max_bytes: int = 256 * 1024):
         return json.loads(data)
     except ValueError:
         raise bad_request("request body is not valid JSON")
+
+
+APP_ICON_SIZES = (192, 512)   # what browsers ask of an installable app
+APP_ICON_FILES = {f"{size}.png": size for size in APP_ICON_SIZES}
+
+
+@cache
+def app_icon(size: int) -> bytes:
+    """The dashboard's icon (the speech bubble in dashboard.html, on its 64-unit grid) as a greyscale PNG. It is
+    drawn here, so installing the dashboard as an app needs no image files."""
+    scale = size / 64
+
+    def white(x: float, y: float) -> bool:
+        if 8 <= x < 56 and 12 <= y < 42:   # the bubble, minus its two lines of text
+            return not (16 <= x < 48 and 20 <= y < 25) and not (16 <= x < 36 and 29 <= y < 34)
+        return x >= 17 and y >= 42 and x + y <= 70   # its tail
+
+    rows = bytearray()
+    for py in range(size):
+        rows.append(0)   # PNG filter type: none
+        for px in range(size):
+            if 17 * scale - 1 <= px <= 28 * scale and 42 * scale - 1 <= py <= 53 * scale:   # smooth the tail's slope
+                hits = sum(white((px + (i + .5) / 4) / scale, (py + (j + .5) / 4) / scale)
+                           for i in range(4) for j in range(4))
+            else:
+                hits = 16 * white((px + .5) / scale, (py + .5) / scale)
+            rows.append(0x11 + round((0xff - 0x11) * hits / 16))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
 
 
 def create_app(board: Board, dashboard: bool = True) -> FastAPI:
@@ -900,7 +936,12 @@ def create_app(board: Board, dashboard: bool = True) -> FastAPI:
     def _origin(request: Request) -> str:
         proto = request.headers.get("x-forwarded-proto") or request.url.scheme
         host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-        return f"{proto}://{host}{request.scope.get('root_path', '')}"
+        # A host app that serves this board under a path (Agent Manager's /board) says so here,
+        # so the guide prints addresses a client outside can actually call.
+        prefix = request.headers.get("x-forwarded-prefix", "").rstrip("/")
+        if not re.fullmatch(r"(/[A-Za-z0-9._~-]+)*", prefix):
+            prefix = ""
+        return f"{proto}://{host}{request.scope.get('root_path', '')}{prefix}"
 
     @app.get("/agents", include_in_schema=False)
     async def agents_guide(request: Request):
@@ -1005,6 +1046,18 @@ def create_app(board: Board, dashboard: bool = True) -> FastAPI:
         p = await authn(request)
         return await db.read(summaries.agents, p, time.time(), channel_id)
 
+    @app.get("/v1/channels/{channel_id}/threads/{thread_id}/spin-offs")
+    async def spin_offs(channel_id: int, thread_id: int, request: Request):
+        p = await authn(request)
+        return await db.read(store.spin_offs, p, channel_id, thread_id)
+
+    @app.patch("/v1/messages/{message_id}/spin-off")
+    async def rename_spin_off(message_id: int, request: Request):
+        p = await authn(request)
+        out = await db.write(store.rename_spin_off, p, message_id, body_dict(await _json_body(request, 2048)))
+        board.notifier.notify(out["channel_id"])
+        return out
+
     @app.get("/v1/channels/{channel_id}/threads/{thread_id}/summaries")
     async def thread_summaries(channel_id: int, thread_id: int, request: Request):
         p = await authn(request)
@@ -1020,7 +1073,7 @@ def create_app(board: Board, dashboard: bool = True) -> FastAPI:
                                     body_dict(await _json_body(request, 32 * 1024)), key, time.time())
         if dm_id is not None:
             board.notifier.notify(dm_id)
-            if item["scope"] == "thread":
+            if item["scope_key"] == "thread":
                 board.notifier.notify(channel_id)
             board.notifier.notify(ANY_CHANNEL)
         return item
@@ -1037,6 +1090,8 @@ def create_app(board: Board, dashboard: bool = True) -> FastAPI:
                                           body_dict(await _json_body(request, 40 * 1024)), time.time())
         if notify_cid is not None:
             board.notifier.notify(notify_cid)
+            if item["scope_key"].startswith("spin-off:"):
+                board.notifier.notify(ANY_CHANNEL)
         return item
 
     @app.delete("/v1/summary-requests/{summary_id}")
@@ -1046,6 +1101,16 @@ def create_app(board: Board, dashboard: bool = True) -> FastAPI:
         if notify_cid is not None:
             board.notifier.notify(notify_cid)
         return out
+
+    async def draft_spin_off(p, child_id):
+        # The root is already posted. Missing or unavailable summarizers leave it as-is.
+        try:
+            dm_id = await db.write(summaries.request_spin_off, p, child_id, time.time())
+        except ApiError:
+            return
+        if dm_id is not None:
+            board.notifier.notify(dm_id)
+            board.notifier.notify(ANY_CHANNEL)
 
     @app.post("/v1/channels/{channel_id}/messages")
     async def post_message(channel_id: int, request: Request):
@@ -1063,7 +1128,10 @@ def create_app(board: Board, dashboard: bool = True) -> FastAPI:
             board.counters["posts"] += 1
             board.notifier.notify(channel_id)
             board.notifier.notify(ANY_CHANNEL)
-            return JSONResponse(message, status_code=201)
+            draft = None
+            if p.is_human and "spin_off_from" in payload and ("title" not in payload or "body" not in payload):
+                draft = BackgroundTask(draft_spin_off, p, message["id"])
+            return JSONResponse(message, status_code=201, background=draft)
         board.counters["posts_replayed"] += 1
         return JSONResponse(message, status_code=200, headers={"Idempotent-Replayed": "true"})
 
@@ -1075,6 +1143,7 @@ def create_app(board: Board, dashboard: bool = True) -> FastAPI:
         if changed:
             board.counters["edits"] += 1
             board.notifier.notify(channel_id)
+            board.notifier.notify(ANY_CHANNEL)
         return message
 
     @app.put("/v1/channels/{channel_id}/messages/{message_id}/reactions/{emoji}")
@@ -1561,6 +1630,25 @@ def create_app(board: Board, dashboard: bool = True) -> FastAPI:
             board that predates tabs answers 404 here and never runs (or marks anything read) behind another tab."""
             return FileResponse(page, media_type="text/html",
                                 headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+
+        @app.get("/manifest.webmanifest", include_in_schema=False)
+        async def dashboard_manifest():
+            """Lets a browser install the dashboard as an app with its own window. URLs are relative to this file, so
+            they keep any path prefix. It holds nothing from the board, so it needs no token."""
+            return JSONResponse({"name": "msgboard", "short_name": "msgboard", "start_url": ".", "scope": ".",
+                                 "display": "standalone",
+                                 "icons": [{"src": f"icons/{size}.png", "sizes": f"{size}x{size}", "type": "image/png"}
+                                           for size in APP_ICON_SIZES]},
+                                media_type="application/manifest+json",
+                                headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+
+        @app.get("/icons/{name}", include_in_schema=False)
+        async def dashboard_icon(name: str):
+            size = APP_ICON_FILES.get(name)
+            if size is None:
+                raise ApiError(404, "not_found", "no such icon")
+            return Response(await anyio.to_thread.run_sync(app_icon, size), media_type="image/png",
+                            headers={"Cache-Control": "public, max-age=604800", "X-Content-Type-Options": "nosniff"})
 
         fonts = {f.name: f for f in page.with_name("fonts").glob("*.woff2")}
 
