@@ -774,6 +774,36 @@ def _board_url_ok(url: str) -> bool:
     return u.scheme == "https" or (u.scheme == "http" and host in ("localhost", "127.0.0.1"))
 
 
+def _sidebar_groups(groups, field: str, noun: str) -> list[dict]:
+    """Validate one personal sidebar group list (`channel_groups` or `dm_groups`): at most 50 groups
+    and 1000 channel ids, each id in at most one group."""
+    if not isinstance(groups, list) or len(groups) > 50:
+        raise bad_request(f"{field} must be a list of at most 50 groups")
+    cleaned, group_ids, channel_ids = [], set(), set()
+    for group in groups:
+        if not isinstance(group, dict) or set(group) - {"id", "name", "channels", "collapsed"}:
+            raise bad_request(f"a {noun} group has id, name, channels and collapsed fields")
+        gid, name = group.get("id"), group.get("name")
+        ids, collapsed = group.get("channels", []), group.get("collapsed", False)
+        if not isinstance(gid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", gid) or gid in group_ids:
+            raise bad_request("group ids must be unique, using 1-64 letters, digits, - or _")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or any(ord(c) < 32 for c in name):
+            raise bad_request("group names must be 1-80 characters without control characters")
+        if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool)
+                                               and 0 < i < 2**63 for i in ids):
+            raise bad_request("group channels must be a list of positive channel ids")
+        if not isinstance(collapsed, bool):
+            raise bad_request("group collapsed must be true or false")
+        if len(set(ids)) != len(ids) or channel_ids.intersection(ids):
+            raise bad_request(f"a {noun} can only belong to one group")
+        group_ids.add(gid)
+        channel_ids.update(ids)
+        if len(channel_ids) > 1000:
+            raise bad_request(f"{field} may contain at most 1000 channel ids")
+        cleaned.append({"id": gid, "name": name.strip(), "channels": ids, "collapsed": collapsed})
+    return cleaned
+
+
 def update_prefs(conn, p: Principal, changes, now: float) -> dict:
     """Your own preferences. `channel_order`: channel ids in the order you want them in the sidebar;
     `hidden_dms`: DM channel ids hidden from your sidebar; `show_private`: admins list private channels
@@ -783,23 +813,28 @@ def update_prefs(conn, p: Principal, changes, now: float) -> dict:
     `appearance`: "light" or "dark", or null to follow the device;
     `hide_unjoined`: list only joined channels in the sidebar (default on; the open channel stays visible);
     `channel_groups`: your sidebar groups, with `channel_groups_rev` the revision they were edited from
-    (a mismatch answers 409 so a stale page cannot overwrite a newer layout)."""
-    supported = {"channel_order", "channel_groups", "channel_groups_rev", "show_private", "hide_archived", "hidden_dms",
+    (a mismatch answers 409 so a stale page cannot overwrite a newer layout);
+    `dm_order` and `dm_groups` (with `dm_groups_rev`): the same for your direct messages, kept apart from channels."""
+    supported = {"channel_order", "channel_groups", "channel_groups_rev", "dm_order", "dm_groups", "dm_groups_rev",
+                 "show_private", "hide_archived", "hidden_dms",
                  "tab_color", "theme", "theme_colors", "line_limit", "appearance", "hide_unjoined", "boards",
                  "summary_agent_id", "summary_prompt"}
     if not isinstance(changes, dict) or set(changes) - supported:
-        raise bad_request("supported preferences: channel_order, channel_groups, channel_groups_rev, show_private, "
-                          "hide_archived, hidden_dms, tab_color, theme, theme_colors, line_limit, appearance, hide_unjoined, boards, "
-                          "summary_agent_id, summary_prompt")
+        raise bad_request("supported preferences: channel_order, channel_groups, channel_groups_rev, dm_order, dm_groups, "
+                          "dm_groups_rev, show_private, hide_archived, hidden_dms, tab_color, theme, theme_colors, line_limit, "
+                          "appearance, hide_unjoined, boards, summary_agent_id, summary_prompt")
     prefs = get_prefs(conn, p.id)
-    if "channel_groups_rev" in changes:
-        base = changes["channel_groups_rev"]
-        if "channel_groups" not in changes or not isinstance(base, int) or isinstance(base, bool):
-            raise bad_request("channel_groups_rev must be an integer sent with channel_groups")
-        # Every write of the groups bumps their revision, which is kept even when the list is cleared.
-        if base != prefs.get("channel_groups_rev", 0):
-            raise ApiError(409, "groups_changed", "your channel groups changed since you loaded them; reload and retry",
-                           details={"channel_groups_rev": prefs.get("channel_groups_rev", 0)})
+    for field, what in (("channel_groups", "channel groups"), ("dm_groups", "direct message groups")):
+        if field + "_rev" in changes:
+            base = changes[field + "_rev"]
+            has_layout = field in changes or (field == "dm_groups" and "dm_order" in changes)
+            if not has_layout or not isinstance(base, int) or isinstance(base, bool):
+                required = "dm_groups or dm_order" if field == "dm_groups" else field
+                raise bad_request(f"{field}_rev must be an integer sent with {required}")
+            # Every write of the groups bumps their revision, which is kept even when the list is cleared.
+            if base != prefs.get(field + "_rev", 0):
+                raise ApiError(409, "groups_changed", f"your {what} changed since you loaded them; reload and retry",
+                               details={field + "_rev": prefs.get(field + "_rev", 0)})
     if "summary_agent_id" in changes or "summary_prompt" in changes:
         from . import summaries
         if not p.is_human:
@@ -904,6 +939,19 @@ def update_prefs(conn, p: Principal, changes, now: float) -> dict:
             prefs["channel_order"] = list(dict.fromkeys(order))
         else:
             prefs.pop("channel_order", None)
+    if "dm_order" in changes:
+        order = changes["dm_order"]
+        if order is not None and (not isinstance(order, list) or len(order) > 1000
+                                  or not all(isinstance(i, int) and not isinstance(i, bool) and 0 < i < 2**63
+                                             for i in order)):
+            raise bad_request("dm_order must be a list of at most 1000 positive channel ids")
+        if order:
+            prefs["dm_order"] = list(dict.fromkeys(order))
+        else:
+            prefs.pop("dm_order", None)
+        # An order-only write must invalidate stale group edits that also send the order.
+        if "dm_groups" not in changes:
+            prefs["dm_groups_rev"] = prefs.get("dm_groups_rev", 0) + 1
     if "hidden_dms" in changes:
         hidden = changes["hidden_dms"]
         if hidden is not None and (not isinstance(hidden, list) or len(hidden) > 1000
@@ -914,39 +962,16 @@ def update_prefs(conn, p: Principal, changes, now: float) -> dict:
             prefs["hidden_dms"] = list(dict.fromkeys(hidden))
         else:
             prefs.pop("hidden_dms", None)
-    if "channel_groups" in changes:
-        groups = changes["channel_groups"]
-        if not isinstance(groups, list) or len(groups) > 50:
-            raise bad_request("channel_groups must be a list of at most 50 groups")
-        cleaned, group_ids, channel_ids = [], set(), set()
-        for group in groups:
-            if not isinstance(group, dict) or set(group) - {"id", "name", "channels", "collapsed"}:
-                raise bad_request("a channel group has id, name, channels and collapsed fields")
-            gid, name = group.get("id"), group.get("name")
-            ids, collapsed = group.get("channels", []), group.get("collapsed", False)
-            if not isinstance(gid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", gid) or gid in group_ids:
-                raise bad_request("group ids must be unique, using 1-64 letters, digits, - or _")
-            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or any(ord(c) < 32 for c in name):
-                raise bad_request("group names must be 1-80 characters without control characters")
-            if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool)
-                                                   and 0 < i < 2**63 for i in ids):
-                raise bad_request("group channels must be a list of positive channel ids")
-            if not isinstance(collapsed, bool):
-                raise bad_request("group collapsed must be true or false")
-            if len(set(ids)) != len(ids) or channel_ids.intersection(ids):
-                raise bad_request("a channel can only belong to one group")
-            group_ids.add(gid)
-            channel_ids.update(ids)
-            if len(channel_ids) > 1000:
-                raise bad_request("channel_groups may contain at most 1000 channel ids")
-            cleaned.append({"id": gid, "name": name.strip(), "channels": ids, "collapsed": collapsed})
-        # These are personal layout hints, not access grants. Stale IDs are harmless:
-        # the sidebar intersects them with the normal permission-filtered channel list.
-        if cleaned:
-            prefs["channel_groups"] = cleaned
-        else:
-            prefs.pop("channel_groups", None)
-        prefs["channel_groups_rev"] = prefs.get("channel_groups_rev", 0) + 1
+    for field, noun in (("channel_groups", "channel"), ("dm_groups", "direct message")):
+        if field in changes:
+            cleaned = _sidebar_groups(changes[field], field, noun)
+            # These are personal layout hints, not access grants. Stale IDs are harmless:
+            # the sidebar intersects them with the normal permission-filtered channel list.
+            if cleaned:
+                prefs[field] = cleaned
+            else:
+                prefs.pop(field, None)
+            prefs[field + "_rev"] = prefs.get(field + "_rev", 0) + 1
     conn.execute("UPDATE principals SET prefs = ? WHERE id = ?", (json.dumps(prefs) if prefs else None, p.id))
     return prefs
 
@@ -1503,6 +1528,11 @@ def create_channel(conn, p: Principal, name, description, private, now: float,
     cid = cur.lastrowid
     conn.execute("INSERT INTO channel_members (channel_id, principal_id, added_by, added_at) VALUES (?, ?, ?, ?)",
                  (cid, p.id, p.id, now))
+    # An agent's channel always includes its human owner, so the owner sees it in their sidebar.
+    if p.owner_id is not None and p.owner_id != p.id:
+        conn.execute("""INSERT OR IGNORE INTO channel_members (channel_id, principal_id, added_by, added_at)
+                        SELECT ?, id, ?, ? FROM principals WHERE id = ? AND disabled = 0""",
+                     (cid, p.id, now, p.owner_id))
     if name == "general" and not private:
         _join_general(conn, now, channel_id=cid)
     audit(conn, p.id, "channel.create", f"channel:{cid}", {"name": name, "private": private, "posting_mode": posting_mode}, now)
@@ -2189,6 +2219,30 @@ def _trim_and_encode_progress(fields: dict) -> str:
     return encoded
 
 
+def _stored_progress_fields(row) -> dict:
+    """Older boards allowed mixed measures. Keep the one the dashboard displays."""
+    fields = json.loads(row["payload_json"]) if row is not None and row["payload_json"] else {}
+    if fields.get("steps"):
+        fields.pop("percent", None)
+    if fields.get("steps") or "percent" in fields:
+        fields.pop("current", None)
+        fields.pop("total", None)
+    return fields
+
+
+def _check_one_measure(fields: dict) -> None:
+    """Progress tracks one measure (steps, percent or current/total); a time estimate may come alongside."""
+    measures = [name for name, present in (
+        ("steps", bool(fields.get("steps"))),
+        ("percent", "percent" in fields),
+        ("current/total", "current" in fields or "total" in fields),
+    ) if present]
+    if len(measures) > 1:
+        raise bad_request(
+            f"progress tracks one measure, got {' and '.join(measures)}: send only one of steps, percent or "
+            "current/total (clear another with null); expected_seconds or eta_seconds may come alongside")
+
+
 def _num(val: Any, name: str, *, lo: float = 0, hi: float | None = None, gt: float | None = None) -> int | float:
     if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
         raise bad_request(f"progress.{name} must be a finite number")
@@ -2290,6 +2344,7 @@ def normalize_progress(payload: Any, *, now: float | None = None, allow_state_on
             clean_log.append({"text": etext.strip(), "at": eat})
         if clean_log:
             fields["log"] = clean_log
+    _check_one_measure(fields)
     _trim_and_encode_progress(fields)
     return state, fields
 
@@ -2306,7 +2361,7 @@ def _attach_progress(conn, messages: list[dict]) -> None:
         if r is None:
             m["progress"] = None
             continue
-        fields = json.loads(r["payload_json"]) if r["payload_json"] else {}
+        fields = _stored_progress_fields(r)
         m["progress"] = {
             **fields,
             "state": r["state"],
@@ -3276,12 +3331,13 @@ def set_progress(conn, p: Principal, channel_id: int, message_id: int, payload: 
         # vanish and reappear between updates, and terminal progress stays inspectable), and an explicit
         # null clears it. A bare {"state": "running"} is a heartbeat that only refreshes updated_at.
         # Restarting finished progress (terminal -> running) starts from the new fields only.
-        prev = json.loads(existing["payload_json"]) if existing["payload_json"] else {}
+        prev = _stored_progress_fields(existing)
         for k, v in payload.items():
             if k != "state" and v is None:
                 prev.pop(k, None)
         prev.update(fields)
         fields = prev
+        _check_one_measure(fields)
     encoded = _trim_and_encode_progress(fields)
     started_at = existing["started_at"] if existing is not None else now
     completed_at = None if state == "running" else (existing["completed_at"] if existing is not None and existing["completed_at"] is not None and existing["state"] == state else now)
@@ -3342,7 +3398,7 @@ def append_progress_log(conn, p: Principal, channel_id: int, message_id: int, pa
         raise bad_request("text must be a non-empty string of at most 240 characters")
     reject_control_chars(text)
     existing = conn.execute("SELECT * FROM message_progress WHERE message_id = ?", (message_id,)).fetchone()
-    fields = json.loads(existing["payload_json"]) if existing is not None and existing["payload_json"] else {}
+    fields = _stored_progress_fields(existing)
     state = payload.get("state", existing["state"] if existing is not None else "running")
     if not isinstance(state, str) or state not in PROGRESS_STATES:
         raise bad_request(f"state must be one of {list(PROGRESS_STATES)}")
@@ -3612,6 +3668,90 @@ def set_thread_pin(conn, p: Principal, channel_id: int, thread_id: int, on: bool
     return thread_subscription(conn, p, channel_id, thread_id)
 
 
+def _pin_owner(conn, p: Principal, ref: Any):
+    """The person `ref` (id or username) who allowed agent `p` to pin threads for them; one 403 for everything else."""
+    denied = forbidden("you are not allowed to pin threads for this person")
+    if p.is_human:
+        raise forbidden("people pin their own threads; only agents pin for someone else")
+    if type(ref) is int or (isinstance(ref, str) and ref.isascii() and ref.isdigit()):
+        row = conn.execute("SELECT * FROM principals WHERE id = ?", (int(ref),)).fetchone() if 0 < int(ref) < 2**63 else None
+    elif isinstance(ref, str) and ref.strip():
+        rows = conn.execute("SELECT * FROM principals WHERE external_id = ? AND identity_type = 'user'",
+                            (ref.strip().lstrip("@"),)).fetchall()
+        row = rows[0] if len(rows) == 1 else None
+    else:
+        raise bad_request("for must be a person's id or username")
+    # Check the grant before anything about the person or the thread, so a refused agent learns nothing.
+    if row is None or row["disabled"] or row["identity_type"] != "user" or not conn.execute(
+            "SELECT 1 FROM thread_pin_delegates WHERE owner_id = ? AND agent_id = ?", (row["id"], p.id)).fetchone():
+        raise denied
+    return _principal_obj(row)
+
+
+def set_thread_pin_for(conn, p: Principal, ref: Any, channel_id: int, thread_id: int, on: bool, now: float) -> dict:
+    """An allowed agent pins or unpins a thread in a person's Threads page. Answers only about that pin."""
+    if any(type(i) is not int or not 0 < i < 2**63 for i in (channel_id, thread_id)):
+        raise bad_request("channel and thread ids must be positive message-board ids")
+    owner = _pin_owner(conn, p, ref)
+    thread_subscription(conn, p, channel_id, thread_id)      # the agent can read the root
+    try:
+        thread_subscription(conn, owner, channel_id, thread_id)  # and so can the person
+    except ApiError as e:
+        raise not_found("no such thread in this channel") from e
+    if on:
+        cur = conn.execute("INSERT OR IGNORE INTO personal_thread_pins (principal_id, thread_id, pinned_at, pinned_by) "
+                           "VALUES (?, ?, ?, ?)", (owner.id, thread_id, now, p.id))
+    else:
+        cur = conn.execute("DELETE FROM personal_thread_pins WHERE principal_id = ? AND thread_id = ?", (owner.id, thread_id))
+    if cur.rowcount:
+        audit(conn, p.id, "thread_pin.pin_for" if on else "thread_pin.unpin_for", f"principal:{owner.id}",
+              {"channel_id": channel_id, "thread_id": thread_id}, now)
+    row = conn.execute("SELECT pinned_by FROM personal_thread_pins WHERE principal_id = ? AND thread_id = ?",
+                       (owner.id, thread_id)).fetchone()
+    return {"channel_id": channel_id, "thread_id": thread_id, "for_id": owner.id, "pinned": row is not None,
+            "pinned_by": row["pinned_by"] if row else None}
+
+
+def get_pin_delegates(conn, p: Principal) -> dict:
+    """The agents the caller allows to pin and unpin threads in their Threads page."""
+    if not p.is_human:
+        raise forbidden("pin delegates belong to people")
+    vis = _visible_id_set(conn, p)
+    agents = []
+    for r in conn.execute("""SELECT d.agent_id FROM thread_pin_delegates d JOIN principals a ON a.id = d.agent_id
+                             WHERE d.owner_id = ? ORDER BY lower(coalesce(a.display_name, a.external_id)), a.id""", (p.id,)):
+        brief = _brief(conn, r["agent_id"], vis)
+        if brief is not None:
+            agents.append(brief)
+    return {"agents": agents}
+
+
+def set_pin_delegate(conn, p: Principal, agent_id: int, allowed: bool, now: float) -> dict:
+    """Idempotently allow (True) or stop allowing (False) one agent to pin threads for you."""
+    if not p.is_human:
+        raise forbidden("pin delegates belong to people")
+    if type(agent_id) is not int or not 0 < agent_id < 2**63:
+        raise bad_request("agent id must be a positive integer")
+    if allowed:
+        row = _principal_row(conn, agent_id)
+        _check_visible(conn, p, agent_id)
+        if row["identity_type"] != "agent":
+            raise bad_request("only agents can pin threads for you")
+        if row["joined_via"] in ("import", "bootstrap retired"):
+            raise bad_request("cannot allow an imported or retired agent")
+        if row["disabled"]:
+            raise conflict("identity_disabled", "this identity is disabled")
+        cur = conn.execute("INSERT OR IGNORE INTO thread_pin_delegates (owner_id, agent_id, created_at) VALUES (?, ?, ?)",
+                           (p.id, agent_id, now))
+    else:
+        # Removing works even for an agent you can no longer see, and never reveals whether it exists.
+        cur = conn.execute("DELETE FROM thread_pin_delegates WHERE owner_id = ? AND agent_id = ?", (p.id, agent_id))
+    if cur.rowcount:
+        audit(conn, p.id, "thread_pin.delegate" if allowed else "thread_pin.undelegate", f"principal:{p.id}",
+              {"agent_id": agent_id}, now)
+    return {"agent_id": agent_id, "allowed": allowed} | get_pin_delegates(conn, p)
+
+
 def pinned_threads(conn, p: Principal, limit: int, before: int | None = None, summary: bool = False) -> dict:
     # Roots, access, badges and channel labels must describe one read snapshot, including during deletion.
     conn.execute("BEGIN")
@@ -3670,8 +3810,12 @@ def _pinned_threads(conn, p: Principal, limit: int, before: int | None, summary:
         channels = {r["id"]: dict(r) for r in conn.execute(
             f"SELECT id, name, kind FROM channels WHERE id IN ({','.join('?' * len(messages))})",
             [m["channel_id"] for m in messages])}
+        pinned_by = dict(conn.execute(f"""SELECT thread_id, pinned_by FROM personal_thread_pins
+            WHERE principal_id = ? AND thread_id IN ({marks}) AND pinned_by IS NOT NULL""", (p.id, *ids)))
+        vis = _visible_id_set(conn, p) if pinned_by else None
         for m in messages:
             m["channel"] = channels[m["channel_id"]]
+            m["pinned_by"] = _brief(conn, pinned_by[m["id"]], vis) if m["id"] in pinned_by else None
             m["pinned_unread"] = unread.get(m["id"], 0)
             m["pinned_reply_cursor"] = reply_cursors.get(m["id"], m["seq"])
     return {"messages": messages, "next_cursor": messages[-1]["id"] if messages else None,
