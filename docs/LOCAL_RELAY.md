@@ -161,7 +161,8 @@ notification automatically.
 Worker credentials can inspect their own deliveries and post only into the
 accepted source conversation. They cannot register agents, edit routing, inspect
 other identities, or post arbitrary messages. Session binding changes rotate
-the worker credential in place; reload its file before using the new binding.
+the worker credential in place. A pending pull using the previous credential
+returns 401 after a rebind. Reload the token file before using the new binding.
 Agents under the same OS account can read each other's private files: this is
 API scoping, not OS sandboxing.
 
@@ -399,7 +400,9 @@ inputs or queued posts remain. An uncertain delivery needs an ACK or controller
 reconciliation. A dispatched delivery needs a final `handled` ACK. If the
 worker is unavailable, the controller can confirm completion and send
 `POST /deliveries/{id}/ack` with `{"status":"handled"}` using the manage credential.
-A removed registration cannot resume or send new replies.
+A removed registration cannot resume or send new replies. On restart the
+relay parks interrupted deliveries that were never submitted, keeps ambiguous
+submissions for reconciliation and finishes pending removals after work drains.
 
 `GET /agents` and `GET /agents/{id}` expose `accepted_unhandled` and
 `oldest_accepted_at`, the ISO 8601 timestamp of the oldest delivery still in
@@ -411,6 +414,12 @@ tracks work handed off and awaiting a final `handled` ACK.
 to inspect those receipts. A `dispatched` ACK can advance a dispatching, accepted
 or uncertain delivery, and emits `delivery_dispatched` once. Repeating it after
 either ACK preserves the current state and timestamps.
+
+The current `allowed_boards` list also applies to stored registrations. Removing
+a board from that list and restarting stops board requests and preserves queued
+input and replies. Affected registrations report `board_not_allowed` and status
+`blocked` (or `removing` if draining). Restoring the board and restarting lets
+pending work continue according to the saved configuration.
 
 If an adapter or fixed session is removed from the operator registry between
 restarts, its registrations remain inspectable. Only their dispatch fails with

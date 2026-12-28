@@ -55,6 +55,11 @@ class Relay:
         self.max_queue, self.max_agents = max_queue, max_agents
         self.poll_wait = max(0, min(25, poll_wait))
         self.store = Store(data_dir)
+        # The journal has recovered interrupted claims and posts. Resume removals
+        # before starting workers, even if no outstanding work remains to wake one.
+        with self.store.write() as db:
+            for row in db.execute("SELECT id FROM agents WHERE status='removing'").fetchall():
+                self.finish_removal(db, row["id"])
         self.http = httpx.AsyncClient(
             timeout=10, follow_redirects=False, transport=board_transport
         )
@@ -77,11 +82,12 @@ class Relay:
             agent_id = token[3:].partition(":")[0]
             for row in self.store.rows("SELECT * FROM agents WHERE id=?", (agent_id,)):
                 if hmac.compare_digest(token, self.store.worker_token(row)):
-                    return "worker", row["id"]
+                    return "worker", row["id"], row["generation"]
         raise ApiError(401, "unauthorized", "A local relay credential is required.")
 
     def describe(self, row):
         agent_id = row["id"]
+        blocked = row["board"] not in self.allowed_boards and row["status"] != "removed"
         counts = dict(
             self.store.rows(
                 "SELECT state,count(*) FROM deliveries WHERE agent=? GROUP BY state",
@@ -103,7 +109,7 @@ class Relay:
             "config_version": row["version"],
             "enabled": bool(row["enabled"]),
             "cursor": row["cursor"],
-            "status": row["status"],
+            "status": "blocked" if blocked and row["status"] != "removing" else row["status"],
             "listen": json.loads(row["listens"]),
             "wake": row["wake"],
             "legacy_wake": json.loads(row["legacy_wake"]) if row["legacy_wake"] else None,
@@ -127,7 +133,7 @@ class Relay:
             "failed": counts.get("failed", 0),
             "delivered_total": row["delivered_total"],
             "handled_total": row["handled_total"],
-            "error_code": row["error"],
+            "error_code": "board_not_allowed" if blocked else row["error"],
         }
 
     def agents(self, *, include_removed=False):
@@ -197,6 +203,10 @@ class Relay:
             getattr(self.adapters.get(adapter), "busy_mentions", False)
         )
 
+    def check_board(self, url):
+        if url not in self.allowed_boards:
+            raise ApiError(403, "board_not_allowed", "The operator must allow this board.")
+
     async def board(
         self,
         row,
@@ -208,6 +218,8 @@ class Relay:
         request_key=None,
         wait=0,
     ):
+        # Durable registrations can outlive the operator's allowlist.
+        self.check_board(row["board"])
         headers = {"Authorization": "Bearer " + row["token"]}
         if request_key:
             headers["Idempotency-Key"] = request_key
@@ -254,6 +266,7 @@ class Relay:
         return page["next_cursor"] if start.mode == "now" else start.message_id
 
     async def register(self, data: Registration, key):
+        self.check_board(data.board_url)
         values = data.model_dump(mode="json")
         if data.board_token:
             values["board_token"] = data.board_token.get_secret_value()
@@ -268,12 +281,6 @@ class Relay:
             return self.describe(row) | {
                 "worker_token_file": self.store.worker_file(row)
             }
-        if data.board_url not in self.allowed_boards:
-            raise ApiError(
-                403,
-                "board_not_allowed",
-                "The operator must allow this board before registration.",
-            )
         token = values.get("board_token") or self.credentials.get(data.credential_ref)
         if not token:
             raise ApiError(
@@ -397,6 +404,8 @@ class Relay:
     async def patch(self, agent_id, changes: AgentPatch, version):
         row = self.row(agent_id)
         self.match(row, version)
+        if changes.enabled:
+            self.check_board(row["board"])
         token, cursor = row["token"], row["cursor"]
         if changes.board_token:
             token = changes.board_token.get_secret_value()
@@ -477,6 +486,12 @@ class Relay:
 
     def finish_removal(self, db, agent_id):
         row = db.execute("SELECT * FROM agents WHERE id=?", (agent_id,)).fetchone()
+        if row["status"] != "removing":
+            return
+        db.execute(
+            "UPDATE deliveries SET state='parked' WHERE agent=? AND state='queued'",
+            (agent_id,),
+        )
         in_flight = db.execute(
             f"SELECT 1 FROM deliveries WHERE agent=? AND state IN ({IN_FLIGHT_PARAMS})",
             (agent_id, *IN_FLIGHT),
@@ -485,7 +500,7 @@ class Relay:
             "SELECT 1 FROM outbox WHERE agent=? AND state IN ('queued','posting')",
             (agent_id,),
         ).fetchone()
-        if row["status"] == "removing" and not in_flight and not posts:
+        if not in_flight and not posts:
             db.execute("UPDATE agents SET status='removed' WHERE id=?", (agent_id,))
             self.store.event(db, agent_id, "agent_removed")
 
@@ -500,10 +515,6 @@ class Relay:
                     "UPDATE agents SET enabled=0,status='removing',version=version+1 WHERE id=?",
                     (agent_id,),
                 )
-                db.execute(
-                    "UPDATE deliveries SET state='parked' WHERE agent=? AND state='queued'",
-                    (agent_id,),
-                )
                 self.store.event(db, agent_id, "agent_changed")
                 self.finish_removal(db, agent_id)
         return self.describe(self.row(agent_id))
@@ -511,6 +522,7 @@ class Relay:
     def active(self, row):
         return (
             row["enabled"]
+            and row["board"] in self.allowed_boards
             and row["status"] in ("listening", "backoff", "backpressure")
             and not self.stop.is_set()
         )
@@ -841,6 +853,7 @@ class Relay:
                         self.release(db, current, "mention_changed")
                         db.execute("UPDATE deliveries SET mention=0,steering=0 WHERE id=?", (row["id"],))
                         self.store.event(db, agent["id"], "mention_changed", row["id"])
+                        self.finish_removal(db, agent["id"])
                 return "mention_changed"
             delivery["message"] = fresh
         with self.store.write() as db:
@@ -1025,6 +1038,7 @@ class Relay:
             raise ApiError(
                 409, "removed", "A removed registration cannot send new replies."
             )
+        self.check_board(row["board"])
         source = self.delivery_row(payload.delivery_id) if payload.delivery_id else None
         if worker and source is None:
             raise ApiError(
@@ -1090,7 +1104,7 @@ class Relay:
 
     async def flush_once(self, agent_id):
         agent = self.row(agent_id)
-        if agent["status"] in ("auth_failed", "scope_failed"):
+        if agent["board"] not in self.allowed_boards or agent["status"] in ("auth_failed", "scope_failed"):
             return False
         with self.store.write() as db:
             row = db.execute(
@@ -1177,6 +1191,8 @@ class Relay:
         try:
             while not self.stop.is_set():
                 for row in self.store.rows("SELECT * FROM agents"):
+                    if row["board"] not in self.allowed_boards:
+                        continue
                     kinds = ["poll", "dispatch"] if self.active(row) else []
                     if self.active(row) and self.supports_busy_mentions(row["adapter"]):
                         kinds.append("mentions")

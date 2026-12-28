@@ -21,7 +21,8 @@ def headers(token, **extra):
 
 @asynccontextmanager
 async def running(env, folder, *, run_workers=False, **kwargs):
-    relay = Relay(folder, allowed_boards=[env.url], **kwargs)
+    kwargs.setdefault("allowed_boards", [env.url])
+    relay = Relay(folder, **kwargs)
     app = create_relay_app(relay, run_workers=run_workers)
     async with (
         app.router.lifespan_context(app),
@@ -597,6 +598,68 @@ def test_pause_remove_and_stale_poll_do_not_forward_new_work(env, tmp_path):
                     )
                 ).status_code == 409
                 assert queued["id"] > message["id"]
+
+    asyncio.run(check())
+
+
+def test_removal_recovers_an_interrupted_pull_on_restart(env, tmp_path):
+    async def check():
+        channel = env.op.create_channel("interrupted")["id"]
+        _, token, _ = new_agent(env, "pull-worker", channel)
+        async with httpx.AsyncClient() as upstream:
+            async def interrupted(request):
+                if request.url.path.startswith("/v1/messages/"):
+                    removal = await api.delete(path, headers={**admin, "If-Match": '"1"'})
+                    assert removal.json()["status"] == "removing"
+                    raise asyncio.CancelledError()  # lost before handing work to a worker
+                return await upstream.send(request)
+
+            async with running(env, tmp_path / "relay", board_transport=httpx.MockTransport(interrupted)) as (relay, api, admin):
+                reg, _ = await register(api, admin, env, token)
+                path = "/v1/agents/" + reg["id"]
+                env.op.post(channel, "@pull-worker inspect")
+                assert await relay.poll_once(reg["id"])
+                with pytest.raises(asyncio.CancelledError):
+                    await relay.next_delivery(reg["id"])
+
+        async with running(env, tmp_path / "relay") as (relay, api, admin):
+            status = (await api.get(path, headers=admin)).json()
+            assert status["status"] == "removed" and status["parked"] == 1
+            assert not (await api.get(path + "/deliveries?state=queued", headers=admin)).json()["deliveries"]
+
+    asyncio.run(check())
+
+
+def test_restart_with_a_removed_board_preserves_the_queue_without_contacting_it(env, tmp_path):
+    async def check():
+        channel = env.op.create_channel("allowlist")["id"]
+        _, token, _ = new_agent(env, "allow-worker", channel)
+        async with running(env, tmp_path / "relay") as (relay, api, admin):
+            reg, data = await register(api, admin, env, token)
+            aid = reg["id"]
+            path = "/v1/agents/" + aid
+            worker = await worker_for(reg)
+            source = env.op.post(channel, "@allow-worker inspect")
+            assert await relay.poll_once(aid)
+            queued = (await api.get(path + "/deliveries", headers=admin)).json()["deliveries"][0]
+            reply = {"channel_id": channel, "reply_to": source["id"], "body": "Queued reply"}
+            out = (await api.post(path + "/messages", json=reply, headers={**admin, "Idempotency-Key": "reply"})).json()
+
+        def blocked(request):
+            pytest.fail("Contacted a board removed from the allowlist")
+
+        async with running(env, tmp_path / "relay", allowed_boards=[], board_transport=httpx.MockTransport(blocked)) as (relay, api, admin):
+            assert not await relay.poll_once(aid)
+            assert not await relay.flush_once(aid)
+            assert (await api.post(path + "/next", headers=worker)).status_code == 204
+            assert (await api.get(f"/v1/deliveries/{queued['id']}?body=true", headers=worker)).status_code == 403
+            assert (await api.post("/v1/agents", json=data, headers={**admin, "Idempotency-Key": "one"})).status_code == 403
+            assert (await api.get(path, headers=admin)).json()["error_code"] == "board_not_allowed"
+            assert (await api.get("/v1/outbox/" + out["id"], headers=admin)).json()["state"] == "queued"
+
+        async with running(env, tmp_path / "relay") as (relay, api, admin):
+            assert (await pull(api, aid, worker))["id"] == queued["id"]
+            assert await relay.flush_once(aid)
 
     asyncio.run(check())
 
@@ -1580,6 +1643,9 @@ def test_listening_wake_policy_scope_changes_and_worker_rotation(env, tmp_path):
             assert busy.status_code == 409 and busy.json()["error"]["code"] == "agent_busy"
             handled = await api.post(ack_path, json={"status": "handled"}, headers=worker)
             assert handled.json()["state"] == "handled"
+            # The old worker is still waiting for its next input when the session changes.
+            waiting = asyncio.create_task(api.post(path + "/next?wait=3", headers=worker))
+            await asyncio.sleep(0)  # let the request enter the ASGI app
             rebound = await api.patch(path, json=route, headers=match)
             assert rebound.status_code == 200
             assert rebound.json()["default_route"] == route["default_route"]
@@ -1587,6 +1653,9 @@ def test_listening_wake_policy_scope_changes_and_worker_rotation(env, tmp_path):
             worker = await worker_for(reg)
             unaddressed = env.op.post(channel, "new ordinary traffic")
             assert await relay.poll_once(aid)
+            assert (await waiting).status_code == 401
+            pending = (await api.get(path + "/deliveries?state=queued", headers=admin)).json()
+            assert pending["deliveries"][0]["attempts"] == 0
             assert (await pull(api, aid, worker))["message"]["id"] == unaddressed["id"]
             for changes in (
                 {"board_url": "http://localhost.example.org"},

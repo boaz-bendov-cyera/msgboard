@@ -114,11 +114,11 @@ def create_relay_app(relay, *, run_workers=True):
             )
 
     def agent_access(who, agent_id, *, send=False):
-        if (
-            who[0] == "manage"
-            or (who[0] == "observe" and not send)
-            or (who[0] == "worker" and who[1] == agent_id)
-        ):
+        if who[0] == "manage" or (who[0] == "observe" and not send):
+            return
+        if who[0] == "worker" and who[1] == agent_id:
+            if who[2] != relay.row(agent_id)["generation"]:
+                raise ApiError(401, "unauthorized", "This worker credential has expired.")
             return
         raise ApiError(403, "forbidden", "This credential cannot access that identity.")
 
@@ -212,17 +212,20 @@ def create_relay_app(relay, *, run_workers=True):
         if body:
             agent_access(who, row["agent"], send=True)
             value["message"] = await relay.source(row)
+            agent_access(who, row["agent"], send=True)
         return value
 
     @app.post("/v1/agents/{agent_id}/next")
     async def next_delivery(
         agent_id: str, wait: float = Query(0, ge=0, le=25), who=auth
     ):
-        agent_access(who, agent_id, send=True)
         deadline = asyncio.get_running_loop().time() + wait
         while True:
+            # A rebind can rotate credentials while waiting or fetching the source.
+            agent_access(who, agent_id, send=True)
             value = await relay.next_delivery(agent_id)
             if value is not None:
+                agent_access(who, agent_id, send=True)
                 return value
             if relay.stop.is_set() or asyncio.get_running_loop().time() >= deadline:
                 return Response(status_code=204)
