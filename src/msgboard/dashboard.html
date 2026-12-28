@@ -4573,7 +4573,7 @@ async function loadPeople(force = false) {
   const token = state.token, req = ++peopleRequested;
   const people = (await api("GET", "/principals")).principals;
   // Signed in as someone else meanwhile, or a newer list already arrived: don't keep this one.
-  if (token !== state.token || req <= peopleApplied) return state.people && peopleToken === state.token ? state.people : people;
+  if (token !== state.token || req <= peopleApplied) return state.people && peopleToken === state.token ? state.people : [];
   peopleApplied = req;
   state.people = people; peopleToken = token;
   // Repaint when names or people changed, or when something was drawn while the list was missing
