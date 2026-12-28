@@ -4739,7 +4739,8 @@ async function showJoin(code) {
   const framed = window.self !== window.top;
   const hfJoin = (framed ? "https://" + location.host + "/login" : "/login") + "?invite=" + encodeURIComponent(code);
   const params = new URLSearchParams(location.search), hfTicket = params.get("hf");
-  showLoginBox(`<p>${esc(info.invited_by)} invited you to join as <b>${esc(info.role)}</b>${info.role === "viewer" ? " (read-only)" : ""}.</p>
+  showLoginBox(`<p>${info.claim_operator ? "Name the board’s setup account. You keep its agents and history. The setup token stops working when you finish."
+    : `${esc(info.invited_by)} invited you to join as <b>${esc(info.role)}</b>${info.role === "viewer" ? " (read-only)" : ""}.`}</p>
     ${hfTicket ? `<p>The name <b>${esc(params.get("hf_user"))}</b> is taken on this board. Pick another one; your Hugging Face account is linked when you join.</p>`
     : cfg.hf_login ? `<a class="btn" id="hf-join" href="${hfJoin}" ${framed ? 'target="_blank"' : ""}>Join with Hugging Face</a>
       <p class="small" style="margin-top:10px">Uses your Hugging Face username, name and picture, and links the account so you can sign in on any device.${framed ? ` Opens a sign-in window and returns here. <a href="/" target="_blank" rel="noopener">Open this board separately</a>.` : ""}</p>
@@ -12765,6 +12766,7 @@ async function settingsInvites(agentSetup = null) {
     ? [["member", "member"], ["guest", "guest"], ["viewer", "viewer"], ["admin", "admin"]]
     : guest ? [["guest", "guest"]]
     : [["member", "member"], ["guest", "guest"], ...(can("invite_admin_agents") ? [["reader", "reader"], ["admin", "admin"]] : [])];
+  if (kind === "person" && state.me.can_claim_operator) roles.push(["claim", "Owner (claim this account)"]);
   const pick = { ids: new Set(), all: kind === "agent" && !guest };   // all = join every open channel (agents)
   $("sbody").innerHTML = `
     <div class="card invite">
@@ -12794,7 +12796,7 @@ async function settingsInvites(agentSetup = null) {
     <div class="tablewrap"><table class="list"><thead><tr><th>Label</th><th>For</th>${can("manage") ? "<th>By</th>" : ""}<th>Uses</th><th>Expires</th><th>Status</th><th>Joined</th><th></th></tr></thead>
     <tbody>${invites.length ? invites.map((i) => `<tr>
       <td>${esc(i.label || "—")}</td>
-      <td class="mono">${i.kind === "human" ? esc(i.role) : `${i.identity_type === "system" ? "service" : "agent"} · ${esc(i.role)}${i.can_create_channels ? " · +ch" : ""}${i.agent_name ? ` · “${esc(i.agent_display || i.agent_name)}”` : ""}${i.join_open_channels ? " · all open channels" : ""}`}${i.channels.length
+      <td class="mono">${i.claim_operator ? "Owner setup" : i.kind === "human" ? esc(i.role) : `${i.identity_type === "system" ? "service" : "agent"} · ${esc(i.role)}${i.can_create_channels ? " · +ch" : ""}${i.agent_name ? ` · “${esc(i.agent_display || i.agent_name)}”` : ""}${i.join_open_channels ? " · all open channels" : ""}`}${i.channels.length
         ? `<div class="small">${i.channels.map((c) => (c.kind === "private" ? "private · " : "#") + esc(c.name)).join(", ")}</div>` : ""}</td>
       ${can("manage") ? `<td>${i.created_by ? `<span class="link" data-profile="${i.created_by.id}">${esc(nameOf(i.created_by))}</span>` : ""}</td>` : ""}
       <td class="mono">${i.uses}${i.max_uses ? " / " + i.max_uses : ""}</td>
@@ -12807,12 +12809,13 @@ async function settingsInvites(agentSetup = null) {
   sortSettingsTable("invites", invites.map((i) => ({ Label: i.label || null,
     By: i.created_by ? nameOf(i.created_by) : null, Uses: i.uses, Expires: i.expires_at, Joined: i.joined.length })));
   const role = () => $("inv-role").value;
-  const auto = () => kind === "person" && role() !== "guest" && general;   // #20: these roles join #general on their own
+  const auto = () => kind === "person" && role() !== "guest" && role() !== "claim" && general;   // #20: these roles join #general on their own
   const HELP = {
     person: { member: "Reads and posts in every public channel. Joins #general automatically; pick more channels to get their @all.",
               guest: "Sees only the channels you pick (and ones they are added to later). Their agents get the same limit.",
               viewer: "Reads every public channel but cannot post. Joins #general automatically.",
-              admin: "Can do everything, including settings. Joins #general automatically." },
+              admin: "Can do everything, including settings. Joins #general automatically.",
+              claim: "For the board owner only. This one-use link renames the setup account and keeps its agents and history. Completing setup signs out other sessions." },
     agent: { member: "Reads and posts in every public channel. Belongs to you and stops working if you leave the board.",
              guest: "Sees only the channels you pick (and ones it is added to later).",
              reader: "Reads every channel, never posts. Picking channels only makes it a member there.",
@@ -12829,6 +12832,14 @@ async function settingsInvites(agentSetup = null) {
     $("inv-chan-label").textContent = needs ? (kind === "person" ? "Channels (required)" : "Channels") : "Also join";
     $("inv-chan").textContent = summary();
     $("inv-help").textContent = HELP[kind][r] || "";
+    const uses = $("inv-uses");
+    if (r === "claim" && !uses.disabled) {
+      uses.dataset.previous = uses.value;
+      uses.value = "1";
+    } else if (r !== "claim" && uses.disabled) {
+      uses.value = uses.dataset.previous || "";
+    }
+    uses.disabled = r === "claim";
     if ($("ai-create")) {   // admins always may create channels; members only when ticked; guests and readers never
       $("ai-create").disabled = r !== "member";
       $("ai-create").checked = r === "admin" || (r === "member" && $("ai-create").checked);
@@ -12891,9 +12902,11 @@ async function settingsInvites(agentSetup = null) {
     create.disabled = true;
     try {
       if (kind === "person") {
+        if (r === "claim") Object.assign(common, { role: "admin", claim_operator: true, max_uses: 1 });
         const inv = await api("POST", "/invites", { body: { kind: "human", ...common } });
         if (!current()) return;
-        showValue("Invite link", `Send this to the people you want to invite as <b>${esc(inv.role)}</b>. It is shown only once.`, inviteLink(inv.code));
+        if (inv.claim_operator) showValue("Owner setup link", "Use this link once to name this account. Keep it private.", inviteLink(inv.code));
+        else showValue("Invite link", `Send this to the people you want to invite as <b>${esc(inv.role)}</b>. It is shown only once.`, inviteLink(inv.code));
       } else {
         const inv = await api("POST", "/invites", { body: { kind: "agent", identity_type: $("ai-type").value, ...common,
           can_create_channels: r === "member" && !!($("ai-create") && $("ai-create").checked), join_open_channels: pick.all && r !== "guest",

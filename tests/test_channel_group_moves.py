@@ -65,11 +65,10 @@ def test_people_and_their_agents_move_channels_only_in_the_owners_groups(env):
     assert groups_of(thomas) == {"work": [robots], "later": [papers]}
     fails(404, alibot.move_channel_to_group, misc, "later")              # Thomas's group is not Alice's
 
-    # A transferred agent keeps no hold on its former owner's groups.
-    env.op.update_identity(bot_id["id"], owner_id=alice_id["id"])
-    assert bot.channel_groups() == [{"id": "work", "name": "Work"}]
-    bot.move_channel_to_group(papers, "work")
-    assert groups_of(alice) == {"work": [misc, papers]}
+    # An admin cannot redirect this agent to someone else's groups.
+    fails(403, lambda: env.op.update_identity(bot_id["id"], owner_id=alice_id["id"]))
+    assert bot.channel_groups() == [{"id": "work", "name": "Work"}, {"id": "later", "name": "Later"}]
+    assert groups_of(alice) == {"work": [misc]}
     assert groups_of(thomas) == {"work": [robots], "later": [papers]}
 
 

@@ -162,7 +162,7 @@ def person_invite(client, **extra):
 
 @pytest.mark.parametrize("role", ["member", "admin"])
 def test_join_with_hf_from_the_invite_link(space, role):
-    code = person_invite(space, role=role)
+    code = person_invite(space, role=role, claim_operator=role == "admin")
     page = oauth(space, space.get("/login", params={"invite": code}).headers["location"], "code-alice")
     assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
     h = {"X-Msgboard-Token": token_from(page)}
@@ -257,7 +257,7 @@ def test_embedded_claims_are_private_single_use_cancelled_and_expiring(space, mo
     origin = {"Origin": "https://example.hf.space"}
     def request(path, proof, headers=origin):
         return space.post("/login/embed/" + path, headers=headers, json={"capability": proof})
-    invite = person_invite(space, role="admin")
+    invite = person_invite(space, role="admin", claim_operator=True)
     proof, url = embed_attempt(space, invite)
     assert request("result", proof, {"Origin": "https://outer.example"}).status_code == 403
     assert request("result", "unknown").status_code == 410

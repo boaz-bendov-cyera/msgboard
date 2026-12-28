@@ -519,8 +519,19 @@ def _join_general(conn, now: float, principal_id: int | None = None) -> None:
                  (now, principal_id) if principal_id is not None else (now,))
 
 
+def setup_account(conn):
+    """The original local account, including claimed accounts and old retired placeholders."""
+    return conn.execute("""SELECT * FROM principals WHERE issuer = 'local' AND identity_type = 'user'
+                           AND (external_id = 'operator' OR joined_via = 'owner claim')""").fetchone()
+
+
 def admin_exists(conn) -> bool:
-    return conn.execute("SELECT 1 FROM principals WHERE issuer = 'local' AND external_id = 'operator'").fetchone() is not None
+    return setup_account(conn) is not None
+
+
+def is_placeholder(row) -> bool:
+    return (row["issuer"] == "local" and row["external_id"] == "operator"
+            and row["identity_type"] == "user" and row["joined_via"] != "bootstrap retired")
 
 
 def create_operator(conn, now: float) -> tuple[int, str]:
@@ -536,10 +547,10 @@ def create_operator(conn, now: float) -> tuple[int, str]:
 
 
 def rotate_operator(conn, now: float, *, allow_admin: bool = False) -> str:
-    row = conn.execute("SELECT * FROM principals WHERE issuer = 'local' AND external_id = 'operator'").fetchone()
+    row = setup_account(conn)
     if row is None:
         raise RuntimeError("board has no operator; run `msgboard init` first")
-    if row["joined_via"] == "bootstrap retired":
+    if not is_placeholder(row):
         if not allow_admin:
             raise RuntimeError("bootstrap access is retired; use a human administrator's account")
         owner = first_human_admin(conn)
@@ -561,40 +572,22 @@ def first_human_admin(conn):
         ORDER BY created_at, id LIMIT 1""").fetchone()
 
 
-def retire_bootstrap_operator(conn, now: float) -> int | None:
-    """Hand bootstrap-owned agents to the first human admin, in the caller's transaction.
-
-    The old row remains only for historical foreign keys. Its credentials and
-    agent invitations cannot become a second route into the person's authority.
-    Other people's agents and personal Tasks are not merged into the new owner.
-    """
-    bootstrap = conn.execute("SELECT * FROM principals WHERE issuer = 'local' AND external_id = 'operator'").fetchone()
-    if bootstrap is None or bootstrap["joined_via"] == "bootstrap retired":
-        return None
-    owner = first_human_admin(conn)
-    if owner is None:
-        return None
-    actor = _principal_obj(owner)
-    agents = conn.execute("SELECT id FROM principals WHERE owner_id = ? AND identity_type != 'user'",
-                          (bootstrap["id"],)).fetchall()
-    for agent in agents:
-        # Reuse the audited transfer: credentials/history survive, but pending
-        # summaries and old delegated invitations must not cross ownership.
-        update_principal(conn, actor, agent["id"], {"owner_id": owner["id"]}, now)
-    # A shared people invite must keep admitting people after the handover.
-    # Agent invites cannot simply change issuer: rejoining could duplicate an
-    # existing identity or re-key it under a different person's authority.
-    conn.execute("UPDATE invites SET created_by = ? WHERE created_by = ? AND kind = 'human'",
-                 (owner["id"], bootstrap["id"]))
-    conn.execute("UPDATE invites SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL",
-                 (now, bootstrap["id"]))
-    conn.execute("UPDATE credentials SET revoked_at = ? WHERE principal_id = ? AND revoked_at IS NULL",
-                 (now, bootstrap["id"]))
-    conn.execute("UPDATE principals SET disabled = 1, role = 'viewer', joined_via = 'bootstrap retired' WHERE id = ?",
-                 (bootstrap["id"],))
-    audit(conn, owner["id"], "operator.retire", f"principal:{bootstrap['id']}",
-          {"owner_id": owner["id"], "agents_transferred": len(agents)}, now)
-    return owner["id"]
+def _claim_operator(conn, invite, inviter, name, display_name, now):
+    """Redeem the setup account's one-use owner link without changing any principal IDs."""
+    pid = inviter["id"]
+    if (invite["target_id"] != pid or invite["role"] != "admin" or not is_placeholder(inviter)
+            or inviter["role"] != "admin" or inviter["hf_username"]):
+        raise ApiError(410, "invite_inactive", "this setup link is no longer valid")
+    conn.execute("""UPDATE principals SET external_id = ?, display_name = ?, joined_via = 'owner claim',
+                    invite_id = ? WHERE id = ?""", (name, display_name, invite["id"], pid))
+    # A sign-in link for the placeholder must never sign someone in as the owner.
+    # Keep ordinary people invitations. Retire outstanding setup and agent invitations.
+    conn.execute("""UPDATE invites SET revoked_at = ? WHERE revoked_at IS NULL AND id != ? AND
+                    (target_id = ? OR (kind != 'human' AND created_by = ?) OR
+                     (kind = 'agent' AND created_by IN (SELECT id FROM principals WHERE owner_id = ?)))""",
+                 (now, invite["id"], pid, pid, pid))
+    audit(conn, pid, "operator.claim", f"principal:{pid}", {"invite": invite["id"]}, now)
+    return pid
 
 
 # --------------------------------------------------------------------- people
@@ -960,7 +953,10 @@ def set_dm_hidden(conn, p: Principal, channel_id: int, hidden: bool, now: float)
 
 
 def me(conn, p: Principal) -> dict:
-    out = principal_json(conn, _principal_row(conn, p.id))
+    row = _principal_row(conn, p.id)
+    out = principal_json(conn, row)
+    if p.is_admin and is_placeholder(row) and not row["hf_username"]:
+        out["can_claim_operator"] = True
     out["prefs"] = get_prefs(conn, p.id)
     out["token"] = {"id": p.credential_id}
     out["permissions"] = {
@@ -1119,8 +1115,6 @@ def update_principal(conn, p: Principal, target_id: int, changes: dict, now: flo
         allowed.add("listen_to_everyone")
     if t["identity_type"] == "user" and not p.is_admin:
         allowed -= {"role", "disabled"}
-    if p.is_admin and t["identity_type"] != "user":
-        allowed.add("owner_id")
     unknown = set(changes) - allowed
     if unknown:
         raise forbidden(f"you may not change: {sorted(unknown)}")
@@ -1159,16 +1153,6 @@ def update_principal(conn, p: Principal, target_id: int, changes: dict, now: flo
         if not isinstance(changes["listen_to_everyone"], bool):
             raise bad_request("listen_to_everyone must be true or false")
         updates["listen_to_everyone"] = int(changes["listen_to_everyone"])
-    if "owner_id" in changes:
-        owner_id = changes["owner_id"]
-        if type(owner_id) is not int or not 0 < owner_id <= (1 << 63) - 1:
-            raise bad_request("owner_id must be a positive integer")
-        owner = _principal_row(conn, owner_id)
-        if owner["identity_type"] != "user" or owner["disabled"]:
-            raise bad_request("the new owner must be an active person")
-        if owner["role"] not in auth.owner_roles_for(updates.get("role", t["role"])):
-            raise bad_request("the new owner's role cannot own this agent's role")
-        updates["owner_id"] = owner_id
     if updates.get("role") in auth.ADMIN_ONLY_AGENT_ROLES and t["identity_type"] != "user" and not p.is_admin:
         raise forbidden("only admins can make an agent an admin or a reader")
     if t["identity_type"] == "user" and t["role"] == "admin" \
@@ -1178,33 +1162,12 @@ def update_principal(conn, p: Principal, target_id: int, changes: dict, now: flo
     if updates:
         conn.execute(f"UPDATE principals SET {', '.join(k + ' = ?' for k in updates)} WHERE id = ?",
                      (*updates.values(), target_id))
-        if "owner_id" in updates and updates["owner_id"] != t["owner_id"]:
-            # Pending jobs still belong to their requesting person. They must not
-            # follow the agent or deduplicate a new owner's request into old work.
-            conn.execute("UPDATE summary_requests SET status = 'cancelled' WHERE agent_id = ? AND status = 'pending'",
-                         (target_id,))
-            # Existing credentials stay valid; old delegated invitation codes
-            # must not mint identities under the new person's authority.
-            conn.execute("UPDATE invites SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL",
-                         (now, target_id))
-            # Remove DM agent access granted under the previous owner.
-            conn.execute("DELETE FROM dm_agents WHERE agent_id = ?", (target_id,))
-            # Reset per-agent listen_to_everyone so a new owner never unknowingly inherits an open agent.
-            if t["listen_to_everyone"]:
-                conn.execute("UPDATE principals SET listen_to_everyone = 0 WHERE id = ?", (target_id,))
         if updates.get("role") == "guest" and t["identity_type"] == "user":
             # a person who becomes a guest takes their agents down with them (admin and reader agents
             # already stop working without an admin owner; member agents become guests)
             conn.execute("UPDATE principals SET role = 'guest', can_create_channels = 0 WHERE owner_id = ? AND role = 'member'",
                          (target_id,))
-        detail = dict(changes)
-        if "owner_id" in updates:
-            detail["previous_owner_id"] = t["owner_id"]
-            if updates["owner_id"] != t["owner_id"] and t["listen_to_everyone"]:
-                detail["previous_listen_to_everyone"] = True
-        audit(conn, p.id, "principal.update", f"principal:{target_id}", detail, now)
-        if t["identity_type"] == "user" and updates.get("role") == "admin":
-            retire_bootstrap_operator(conn, now)
+        audit(conn, p.id, "principal.update", f"principal:{target_id}", changes, now)
     return principal_json(conn, _principal_row(conn, target_id))
 
 
@@ -1701,6 +1664,8 @@ def _invite_status(row, now: float) -> str:
 def _invite_json(conn, row, now: float) -> dict:
     out = {k: row[k] for k in INVITE_PUBLIC_FIELDS}
     out["can_create_channels"] = bool(out["can_create_channels"])
+    if row["kind"] == "human" and row["target_id"] is not None:
+        out["claim_operator"] = True
     out["status"] = _invite_status(row, now)
     out["created_by"] = _brief(conn, row["created_by"])
     out["channels"] = _invite_channels(conn, row)
@@ -1757,6 +1722,18 @@ def create_invite(conn, p: Principal, req: dict, now: float) -> dict:
             raise bad_request("can_create_channels must be true or false, and only for member agents")
     else:
         raise bad_request("kind must be human or agent")
+    # Only the operator can deliberately issue a claim link. An admin invitation, including
+    # one created by an older release, must never give away the operator's private history.
+    claim = req.get("claim_operator", False)
+    if not isinstance(claim, bool):
+        raise bad_request("claim_operator must be true or false")
+    if claim:
+        if kind != "human" or role != "admin" or max_uses not in (None, 1):
+            raise bad_request("a setup link must be a single-use admin invitation")
+        issuer = _principal_row(conn, p.id)
+        if not is_placeholder(issuer) or issuer["hf_username"] or issuer["role"] != "admin" or issuer["disabled"]:
+            raise forbidden("only the unclaimed operator account can issue a setup link")
+        max_uses = 1
     agent_display = agent_name = None
     join_open = req.get("join_open_channels", False)
     if not isinstance(join_open, bool) or (join_open and kind != "agent"):
@@ -1788,11 +1765,11 @@ def create_invite(conn, p: Principal, req: dict, now: float) -> dict:
     code = secrets.token_urlsafe(16)
     cur = conn.execute(
         """INSERT INTO invites (code_hash, created_by, created_at, kind, role, identity_type, can_create_channels,
-                                max_uses, expires_at, label, channel_ids, agent_name, agent_display, join_open_channels)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                max_uses, expires_at, label, channel_ids, agent_name, agent_display, join_open_channels, target_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (hashlib.sha256(code.encode()).digest(), p.id, now, kind, role, identity_type, int(create), max_uses,
          now + expires_in if expires_in else None, label, json.dumps(channel_ids) if channel_ids else None,
-         agent_name, agent_display, int(join_open)))
+         agent_name, agent_display, int(join_open), p.id if claim else None))
     audit(conn, p.id, "invite.create", f"invite:{cur.lastrowid}", {"kind": kind, "role": role}, now)
     out = _invite_json(conn, conn.execute("SELECT * FROM invites WHERE id = ?", (cur.lastrowid,)).fetchone(), now)
     out["code"] = code
@@ -1824,6 +1801,8 @@ def create_signin_link(conn, p: Principal, target_id: int, now: float) -> dict:
     t = _principal_row(conn, target_id)
     if t["identity_type"] != "user":
         raise bad_request("sign-in links are for people; agents get tokens")
+    if p.id != target_id and is_placeholder(t):
+        raise forbidden("only the setup account can sign in as the operator")
     if not (p.id == target_id or p.is_admin):
         raise forbidden("only admins can make sign-in links for someone else")
     code = secrets.token_urlsafe(16)
@@ -1853,6 +1832,8 @@ def lookup_invite(conn, code: str, now: float) -> dict:
     if row["kind"] == "signin":
         out["name"] = (_brief(conn, row["target_id"]) or {}).get("display_name")
     else:
+        if row["kind"] == "human" and row["target_id"] is not None:
+            out["claim_operator"] = True
         out["channels"] = [c["name"] for c in _invite_channels(conn, row)]
         if row["agent_name"]:
             out["agent_name"], out["agent_display"] = row["agent_name"], row["agent_display"]
@@ -1910,21 +1891,27 @@ def join(conn, code, name, display_name, now: float) -> dict:
     if row["kind"] == "human":
         if not isinstance(name, str) or not PERSON_NAME.match(name):
             raise bad_request("name must be 1 to 64 letters, digits, dots, dashes or underscores")
-        if conn.execute("SELECT 1 FROM principals WHERE identity_type = 'user' AND lower(external_id) = lower(?)",
-                        (name,)).fetchone():
+        if name.lower() == "operator" or conn.execute(
+                "SELECT 1 FROM principals WHERE identity_type = 'user' AND lower(external_id) = lower(?)",
+                (name,)).fetchone():
             raise conflict("name_taken", "this name is taken; pick another")
-        pid = conn.execute(
-            """INSERT INTO principals (issuer, external_id, identity_type, role, display_name, created_at, created_by,
-                                       joined_via, invite_id)
-               VALUES (?, ?, 'user', ?, ?, ?, ?, 'invite', ?)""",
-            (PEOPLE, name, row["role"], display_name, now, inviter["id"], row["id"])).lastrowid
+        if row["target_id"] is not None:
+            pid = _claim_operator(conn, row, inviter, name, display_name, now)
+        else:
+            pid = conn.execute(
+                """INSERT INTO principals (issuer, external_id, identity_type, role, display_name, created_at, created_by,
+                                           joined_via, invite_id)
+                   VALUES (?, ?, 'user', ?, ?, ?, ?, 'invite', ?)""",
+                (PEOPLE, name, row["role"], display_name, now, inviter["id"], row["id"])).lastrowid
         conn.execute("UPDATE invites SET uses = uses + 1 WHERE id = ?", (row["id"],))
         _join_channels(conn, row, pid, now)
-        _join_general(conn, now, pid)
-        retire_bootstrap_operator(conn, now)
+        if row["target_id"] is None:
+            _join_general(conn, now, pid)
+        # A claim replaces every setup credential in the same transaction as the rename.
         _, token = _new_credential(conn, pid, inviter["id"], now)
         audit(conn, pid, "join.human", f"principal:{pid}", {"invite": row["id"], "role": row["role"]}, now)
-        return {"token": token, "principal": principal_json(conn, _principal_row(conn, pid)), "created": True, "next": JOIN_NEXT}
+        return {"token": token, "principal": principal_json(conn, _principal_row(conn, pid)),
+                "created": row["target_id"] is None, "next": JOIN_NEXT}
 
     # Agent or service account. It is owned by a person: the inviter, or, when an agent made the invite,
     # the person who owns that agent. The inviting agent stays on record as created_by.
@@ -4554,11 +4541,18 @@ def storage_path(path) -> str:
     return path
 
 
+def _storage_account(conn, handle: str):
+    # Links posted before setup finished still point at the original account's files.
+    if handle == "operator":
+        return setup_account(conn)
+    return conn.execute("SELECT * FROM principals WHERE external_id = ? OR hf_username = ?",
+                        (handle, handle)).fetchone()
+
+
 def storage_owner(conn, p: Principal, handle: str, write: bool, shared_path: str | None = None) -> sqlite3.Row:
     """Whose folder `handle` is, checked against what the caller may do. Owners, the person who owns an
     agent, and admins can write; guests read their own folders and individual shared files."""
-    row = conn.execute("SELECT * FROM principals WHERE external_id = ? OR (hf_username IS NOT NULL AND hf_username = ?)",
-                       (handle, handle)).fetchone()
+    row = _storage_account(conn, handle)
     if row is None or (row["disabled"] and row["joined_via"] != "import"):
         raise not_found("no such storage folder")
     mine = row["id"] == p.id or row["owner_id"] == p.id
@@ -4589,8 +4583,7 @@ def _storage_shared(conn, p: Principal, owner, path: str) -> bool:
             except ApiError:
                 continue
             # Resolve aliases exactly as storage_owner does; a textual prefix is not a grant.
-            linked_owner = conn.execute("SELECT id FROM principals WHERE external_id = ? "
-                                        "OR (hf_username IS NOT NULL AND hf_username = ?)", (handle, handle)).fetchone()
+            linked_owner = _storage_account(conn, handle)
             if linked_owner is not None and linked_owner["id"] == owner["id"]:
                 return True
     return False

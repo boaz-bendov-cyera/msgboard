@@ -67,8 +67,7 @@ def cmd_init(args) -> int:
         if store.admin_exists(conn):
             note = "migrated" if before != version else "unchanged"
             print(f"Board already initialized in {data_dir} (schema v{version}, {note}).")
-            bootstrap = conn.execute("SELECT joined_via FROM principals WHERE issuer='local' AND external_id='operator'").fetchone()
-            if bootstrap[0] == "bootstrap retired":
+            if not store.is_placeholder(store.setup_account(conn)):
                 print("Bootstrap access is retired; sign in with a human administrator's account.")
                 return 0
             tmp_path = data_dir / (OPERATOR_TOKEN_FILE + ".tmp")

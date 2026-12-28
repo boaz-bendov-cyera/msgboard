@@ -54,9 +54,8 @@ def ensure_board(data_dir: Path, operator_token: str) -> None:
         now = time.time()
         if not store.admin_exists(conn):
             store.create_operator(conn, now)
-        store.retire_bootstrap_operator(conn, now)
-        bootstrap = conn.execute("SELECT * FROM principals WHERE issuer='local' AND external_id='operator'").fetchone()
-        if bootstrap["joined_via"] == "bootstrap retired":
+        bootstrap = store.setup_account(conn)
+        if not store.is_placeholder(bootstrap):
             conn.execute("COMMIT")
             return
         pid = bootstrap["id"]
