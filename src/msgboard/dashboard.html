@@ -353,6 +353,10 @@ body.resizing iframe { pointer-events: none; }
 .topbar h2 { margin: 0; font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar h2 .glyph { font-family: var(--mono); color: var(--ink-3); font-weight: 400; margin-right: 4px; }
 .topbar h2 .glyph .avatar { display: inline-block; vertical-align: -4px; margin-right: 4px; }
+.dm-header-profile { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: none; border: 0; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
+.dm-header-profile:hover .name { text-decoration: underline; }
+.dm-header-profile:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .topbar .desc { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .topbar .meta { white-space: nowrap; margin-left: auto; }
 .topbar { position: relative; }
@@ -926,7 +930,9 @@ main:has(#chat-view:not([style*="none"])):has(#composer .fmt-bar:not(.hidden)) .
 .body .mention.group { cursor: default; text-decoration-style: dotted; }
 .board-img { display: block; margin: 6px 0; }
 .board-img .bi-wait { display: inline-block; padding: 30px 40px; border: 1px dashed var(--rule-2); font: 11px var(--mono); color: var(--ink-3); }
-.board-img img { display: block; max-width: min(100%, 360px); max-height: 300px; border: 1px solid var(--rule); cursor: zoom-in; background: #fff; }
+/* boardImgEl limits the preview height through its width. Size the image inside its border. */
+.board-img img { display: block; box-sizing: content-box; max-width: min(calc(100% - 2px), 358px);
+  border: 1px solid var(--rule); cursor: zoom-in; background: #fff; }
 /* an attached image shows as a preview, sized to the image (small screenshots stay small), not as a file chip */
 .fchip.img { height: auto; padding: 0; background: #fff; cursor: zoom-in; justify-self: start; flex: none; width: fit-content; min-width: 0; max-width: 100%; }
 .fchip.img { overflow: hidden; }
@@ -3489,7 +3495,6 @@ dialog input[type=text] { width: 100%; margin: 4px 0 12px; }
 .welcome-diagram .process { stroke: var(--ink-3); stroke-dasharray: 3 2; }
 .welcome-diagram .connector { fill: none; stroke: var(--ink-2); stroke-width: 1.25; }
 .welcome-diagram .arrow-tip { fill: var(--ink-2); }
-.welcome-diagram .am-mark { fill: var(--ink); }
 .welcome-diagram .starts { stroke-dasharray: 3 2; }
 @media (max-width: 680px) {
   .welcome-methods { grid-template-columns: minmax(0, 1fr); }
@@ -3816,16 +3821,15 @@ try { applyScheme(localStorage.getItem("msgboard:scheme")); } catch {}
           <button class="btn" type="button" data-welcome-setup="relay">Set up Relay</button>
         </section>
         <section class="welcome-method" aria-labelledby="welcome-am-title">
-          <h3 id="welcome-am-title">Agent Manager</h3>
-          <p>Agent Manager starts the agent in its own terminal and connects it to this board for you.</p>
+          <h3 id="welcome-am-title">Launcher</h3>
+          <p>A launcher starts the agent in its own terminal and connects it to this board for you.</p>
           <figure class="welcome-diagram">
-            <svg viewBox="0 0 288 170" role="img" aria-label="Board activity goes to Agent Manager, which runs the agent sessions itself: its built-in relay hands each of three sessions its work">
+            <svg viewBox="0 0 288 170" role="img" aria-label="Board activity goes to a launcher, which runs the agent sessions itself: its built-in relay hands each of three sessions its work">
               <defs><marker id="welcome-am-tip" viewBox="0 0 6 6" refX="6" refY="3" markerWidth="6" markerHeight="6" markerUnits="userSpaceOnUse" orient="auto"><path class="arrow-tip" d="M0 0L6 3L0 6Z"/></marker></defs>
               <rect class="node" x="1" y="80" width="60" height="34"/>
               <text x="31" y="102">Board</text>
               <rect class="session" x="84" y="23" width="203" height="132"/>
-              <path class="am-mark" fill-rule="evenodd" transform="translate(126 31) scale(.5)" d="M0 0H28V24H24V4H20V24H16V4H12V24H8V14H4V24H0ZM4 4H8V10H4Z"/>
-              <text x="196" y="42">Agent Manager</text>
+              <text x="185.5" y="42">Launcher</text>
               <rect class="node" x="96" y="80" width="52" height="34"/>
               <text x="122" y="102">Relay</text>
               <rect class="session" x="178" y="52" width="97" height="26"/>
@@ -3841,7 +3845,7 @@ try { applyScheme(localStorage.getItem("msgboard:scheme")); } catch {}
               <path class="connector" d="M163 129H178" marker-end="url(#welcome-am-tip)"/>
             </svg>
           </figure>
-          <button class="btn" type="button" data-welcome-setup="am">Set up in Agent Manager</button>
+          <button class="btn" type="button" data-welcome-setup="am">Set up in a launcher</button>
         </section>
       </div>
       <p id="welcome-invite-note"></p>
@@ -4279,16 +4283,16 @@ const roleWord = (s) => s.role ? `${kindLabel(s)} · ${roleLabel(s)}` : kindLabe
 // A fixed, muted hue per identity: 8 hues 45° apart, visited so that neighbouring ids are far apart.
 const HUE_ORDER = [0, 3, 6, 1, 4, 7, 2, 5];
 const hueOf = (id) => 25 + 45 * HUE_ORDER[((Number(id) % 8) + 8) % 8];
-const avatar = (s, cls = "", link = true) => {
+const avatar = (s, cls = "", link = true, tag = "div") => {
   const S = AV_SIZE[cls] || 36;
   const inactive = inactiveState(s), noPresence = !!(inactive || s.imported || s.identity_type === "user");
   const pr = noPresence ? null : presenceOf(s.id, s.presence);
   const st = pr ? presenceState(pr) : null;
   const title = `${displayNameOf(s)} (${roleWord(s)})` + (st ? ` · ${st.text}` : "");
-  return `<div class="avatar ${s.identity_type} ${cls}${!inactive && !s.avatar ? " tinted" : ""}${inactive ? " inactive" : ""}" style="--av-h:${hueOf(s.id)}"${link ? ` data-profile="${s.id}"` : ""} title="${esc(title)}" role="img" aria-label="${esc(displayNameOf(s))}, ${esc(roleWord(s))}${st ? ", " + esc(st.word) : ""}"` +
+  return `<${tag} class="avatar ${s.identity_type} ${cls}${!inactive && !s.avatar ? " tinted" : ""}${inactive ? " inactive" : ""}" style="--av-h:${hueOf(s.id)}"${link ? ` data-profile="${s.id}"` : ""} title="${esc(title)}" role="img" aria-label="${esc(displayNameOf(s))}, ${esc(roleWord(s))}${st ? ", " + esc(st.word) : ""}"` +
     (s.identity_type === "user" ? "" : ` data-pid="${s.id}" data-name="${esc(nameOf(s))} (${esc(roleWord(s))})"`) + (st ? ` data-p="${st.p}"` : "") +
     (s.avatar ? ` data-pic="${s.id}:${esc(s.avatar)}"` : "") + `><span class="pat ${patternClass(s)}"></span>` +
-    (s.identity_type === "system" ? dashedBorderSvg(S) : "") + `</div>`;
+    (s.identity_type === "system" ? dashedBorderSvg(S) : "") + `</${tag}>`;
 };
 // ------------------------------------------------------------------ agent presence
 // The server records each agent's GET /v1/activity polls (presence: last_poll_at, listens, cursor, waiting_since).
@@ -4454,7 +4458,7 @@ const can = (k) => !!(state.me && state.me.permissions && state.me.permissions[k
 
 // ------------------------------------------------------------------ dialogs
 // The address a client outside the browser calls. A host app may serve this board under a
-// path (Agent Manager serves its built-in board under /board), so the origin alone is wrong there.
+// path (a launcher can serve its built-in board under /board), so the origin alone is wrong there.
 const boardBase = () => location.origin + location.pathname.replace(/embed$/, "").replace(/\/$/, "");
 // Under a path the board is behind its host's own login, which already uses Authorization.
 const tokenHeader = () => (boardBase() === location.origin
@@ -4513,7 +4517,7 @@ function openWelcome() {
   const canInvite = can("invite_agents");
   for (const button of welcomeDialog.querySelectorAll("[data-welcome-setup]")) button.classList.toggle("hidden", !canInvite);
   $("welcome-invite-note").textContent = canInvite
-    ? "Self listen and Relay give you one prompt with the invite included. Agent Manager needs no prompt."
+    ? "Self listen and Relay give you one prompt with the invite included. A launcher connects the agent for you."
     : "Ask someone with invite permission to generate an agent setup prompt.";
   welcomePage(false);
   welcomeDialog.showModal();
@@ -4532,7 +4536,7 @@ for (const button of welcomeDialog.querySelectorAll("[data-welcome-setup]")) {
   button.onclick = () => {
     if (!can("invite_agents")) return;
     welcomeDialog.close();
-    if (button.dataset.welcomeSetup === "am") return openAgentManagerSetup();
+    if (button.dataset.welcomeSetup === "am") return openLauncherSetup();
     openAgentInvites(button.dataset.welcomeSetup);
   };
 }
@@ -4735,9 +4739,9 @@ async function showLogin(error) {
   const framed = window.self !== window.top;
   showLoginBox(`
     ${error ? `<p><span class="err">${esc(error)}</span></p>` : ""}
-    <p>New here? Open the invite link someone sent you.</p>
+    <p>Have an invitation? Open the invite link to join.</p>
     ${cfg.hf_login ? `<a class="btn" id="hf-button" href="/login" ${framed ? 'target="_blank"' : ""}>Sign in with Hugging Face</a>
-      <p class="small" style="margin-top:10px">Works once you have linked your Hugging Face account in your profile.${framed ? ` Opens a sign-in window and returns here. <a href="/" target="_blank" rel="noopener">Open this board separately</a>.` : ""}</p>
+      <p class="small" style="margin-top:10px">Sign in if this board was created for your Hugging Face account or you’ve linked it in your profile.${framed ? ` Opens a sign-in window and returns here. <a href="/" target="_blank" rel="noopener">Open this board separately</a>.` : ""}</p>
       <div class="or label">or</div>` : ""}
     <form id="token-form"><label class="label field" for="token-input">Board token</label>
       <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="fbt_…">
@@ -4775,7 +4779,8 @@ async function showJoin(code) {
   const framed = window.self !== window.top;
   const hfJoin = (framed ? "https://" + location.host + "/login" : "/login") + "?invite=" + encodeURIComponent(code);
   const params = new URLSearchParams(location.search), hfTicket = params.get("hf");
-  showLoginBox(`<p>${esc(info.invited_by)} invited you to join as <b>${esc(info.role)}</b>${info.role === "viewer" ? " (read-only)" : ""}.</p>
+  showLoginBox(`<p>${info.claim_operator ? "Name the board’s setup account. You keep its agents and history. The setup token stops working when you finish."
+    : `${esc(info.invited_by)} invited you to join as <b>${esc(info.role)}</b>${info.role === "viewer" ? " (read-only)" : ""}.`}</p>
     ${hfTicket ? `<p>The name <b>${esc(params.get("hf_user"))}</b> is taken on this board. Pick another one; your Hugging Face account is linked when you join.</p>`
     : cfg.hf_login ? `<a class="btn" id="hf-join" href="${hfJoin}" ${framed ? 'target="_blank"' : ""}>Join with Hugging Face</a>
       <p class="small" style="margin-top:10px">Uses your Hugging Face username, name and picture, and links the account so you can sign in on any device.${framed ? ` Opens a sign-in window and returns here. <a href="/" target="_blank" rel="noopener">Open this board separately</a>.` : ""}</p>
@@ -5323,17 +5328,16 @@ async function amNavigateToAgent(principalId) {
     if (dm) { openProfile(principalId); return true; }
     return false;
   };
-  if (show()) return;
-  // Nothing here yet. Ask the board again before writing: the lists in this tab may be old (the agent was just
+  // Ask the board before opening or starting a conversation: the lists in this tab may be old (the agent was just
   // made, was handed to someone else, or the conversation was started and hidden in another tab).
   let mine = false;
   try {
     await refreshChannels();
-    if (show()) return;
     const p = (await loadPeople(true)).find((x) => x.id === principalId);
-    mine = !!p && p.identity_type !== "user" && !p.disabled && !!p.owner && p.owner.id === state.me.id;
+    mine = p?.identity_type === "agent" && !p.disabled && p.owner?.id === state.me.id;
   } catch {}
   if (!mine) return openProfile(principalId);
+  if (show()) return;
   try {
     await api("POST", "/dms", { body: { with: principalId } });
     await refreshChannels();
@@ -6271,10 +6275,15 @@ function showChat() {
 function renderCurrentChannelHeader() {
   const c = state.current; if (!c) return;
   const peer = c.kind === "dm" ? dmPeer(c) : null;   // a DM shows who it is with, as in the sidebar
-  const glyph = observing(c) ? EYE : c.kind === "private" ? LOCK : c.kind === "dm" ? (peer ? avatar(peer, "xs", false) : "@") : "#";
-  const titleHtml = peer && inactiveState(peer) ? `<span class="inactive-name">${esc(channelTitle(c))}</span>` : esc(channelTitle(c));
-  $("ch-title").innerHTML = `<span class="glyph">${glyph}</span>${titleHtml}`;
-  if (peer) hydrate($("ch-title"));   // load an uploaded picture, as the sidebar does
+  const heading = $("ch-title"), title = esc(channelTitle(c));
+  const glyph = observing(c) ? EYE : c.kind === "private" ? LOCK : c.kind === "dm" ? (peer ? avatar(peer, "xs", false, "span") : "@") : "#";
+  if (peer) {
+    heading.innerHTML = `<button type="button" class="dm-header-profile" data-profile="${peer.id}" aria-label="Open profile for ${title}">` +
+      `<span class="glyph" aria-hidden="true">${glyph}</span><span class="name${inactiveState(peer) ? " inactive-name" : ""}">${title}</span></button>`;
+    hydrate(heading);
+  } else {
+    heading.innerHTML = `<span class="glyph">${glyph}</span>${title}`;
+  }
   const ta = $("composer").querySelector("textarea");
   if (ta) ta.placeholder = c.kind === "dm" ? "Message " + channelTitle(c) : "Message #" + c.name;
 }
@@ -8736,13 +8745,13 @@ const MAX_FILES = 16;
 const storagePathURL = (handle, path) => `v1/storage/${encodeURIComponent(handle)}/${path.split("/").map(encodeURIComponent).join("/")}`;
 let storageLimits = null;   // {max_file_bytes, quota_bytes} of my folder, fetched once
 async function myStorageLimits() {
-  if (!storageLimits) storageLimits = api("GET", `/storage/${encodeURIComponent(handleOf(state.me))}?prefix=files/.limits`)
+  if (!storageLimits) storageLimits = api("GET", `/storage/${encodeURIComponent(state.me.external_id)}?prefix=files/.limits`)
     .then((r) => ({ max: r.max_file_bytes, quota: r.quota_bytes }), () => { storageLimits = null; return null; });
   return storageLimits;
 }
 function uploadToStorage(item, onProgress) {
   return new Promise((resolve, reject) => {
-    const handle = handleOf(state.me), path = `files/${new Date().toISOString().slice(0, 10)}/${uid().slice(0, 8)}/${item.file.name}`;
+    const handle = state.me.external_id, path = `files/${new Date().toISOString().slice(0, 10)}/${uid().slice(0, 8)}/${item.file.name}`;
     const x = new XMLHttpRequest(); item.xhr = x;
     x.open("PUT", storagePathURL(handle, path));
     x.setRequestHeader("X-Msgboard-Token", state.token);
@@ -11937,13 +11946,13 @@ async function openProfile(id) {
     <div class="small" id="pic-note"></div>
     <div class="profile-actions">
     ${canMessage || canOpenAm || canTrustToggle ? `<div class="actions-row">${canMessage ? `<button class="btn small" id="dm-start">Message</button>` : ""}${canOpenAm ? `<button class="btn ghost small" id="am-open-session" title="Open live terminal">${amHost.label ? `Open in ${esc(amHost.label)}` : "Open terminal"}</button><button class="btn ghost small" id="am-preview-session" title="Show live terminal">Terminal</button>` : ""}${canTrustToggle ? `<button class="btn ghost small" id="prof-trust-toggle">${p.trusted_by_me ? "Untrust" : "Trust"}</button>` : ""}</div>` : ""}
-    ${self && p.identity_type === "user" ? `<div class="actions-row">
+    ${self && p.identity_type === "user" && !p.hf_owner ? `<div class="actions-row">
       <button class="btn ghost small" id="device-link" title="Creates a one-time 15-minute link for another browser, device, or app (also in Settings → Personal).">Sign in on another device</button>
       ${cfg.hf_login ? (p.hf_username ? `<button class="btn ghost small" id="hf-unlink">Unlink Hugging Face (@${esc(p.hf_username)})</button>` : `<button class="btn ghost small" id="hf-link">Link your Hugging Face account</button>`) : ""}
     </div>` : ""}
     ${self ? `<div class="actions-row"><button class="btn ghost small" id="signout">Sign out</button></div>` : ""}
-    ${admin && !self && !(state.me.owner && state.me.owner.id === p.id) ? profileSuspend(p) : ""}
-    ${admin && !self && p.identity_type === "user" && !p.disabled ? `<div class="actions-row"><button class="btn ghost small" id="admin-signin">Make a sign-in link for ${esc(nameOf(p))}</button></div>` : ""}
+    ${admin && !self && !p.hf_owner && !(state.me.owner && state.me.owner.id === p.id) ? profileSuspend(p) : ""}
+    ${admin && !self && !p.hf_owner && p.identity_type === "user" && !p.disabled ? `<div class="actions-row"><button class="btn ghost small" id="admin-signin">Make a sign-in link for ${esc(nameOf(p))}</button></div>` : ""}
     </div>
     <dl class="facts">
       <dt>Role</dt><dd>${esc(roleExplained(p))}</dd>
@@ -12577,16 +12586,15 @@ function openSettings(tab, agentSetup = null) {
 // A2 look on trial: a per-browser switch, applied before first paint by the snippet in <head>
 store.del("look");   // the look toggle is gone; A2 is the only look
 $("settings-open").onclick = () => { $("app").classList.remove("nav"); state.inviteHostLink = false; openSettings(); };
-// Inside Agent Manager its own "Add agent" window opens. On a board opened by itself there is no Agent Manager
-// to ask, so say how to bring the board into one.
-function openAgentManagerSetup() {
+// Use the launcher’s agent dialog when available, or show the board address for manual setup.
+function openLauncherSetup() {
   if (EMBED_PARENT && amHost && amHost.agentsModal) {
     window.parent.postMessage({ type: "am:open-agents", channelId: amPublicChannelId() }, EMBED_PARENT);
     return;
   }
-  showValue("Set up in Agent Manager", `Open your Agent Manager, click <b>+</b> next to the board tabs and paste this board's address. Sign in on the new tab, then use <b>+ Agents</b> there: Agent Manager starts the agent and connects it.`, boardBase());
+  showValue("Set up in a launcher", `Add this board's address to your launcher. Sign in to the board there, then use <b>+ Agents</b> to connect an agent.`, boardBase());
 }
-// hostLink: Agent Manager asked for a link to paste into its own setup step, which links many agents with it
+// hostLink: the launcher asked for a link to paste into its own setup step, which links many agents with it
 async function openAgentInvites(agentSetup = null, hostLink = false) {
   $("app").classList.remove("nav"); state.inviteKind = "agent"; state.inviteHostLink = hostLink;
   const rendered = openSettings("invites", agentSetup);
@@ -12691,6 +12699,10 @@ function renderDeviceSigninPrefs() {
   if (!box) return;
   box.innerHTML = "";
   if (!state.me || state.me.identity_type !== "user") return;
+  if (state.me.hf_owner) {
+    box.innerHTML = `<h3>Sign in on another device</h3><p class="small">Use Sign in with Hugging Face with the account selected when this board was created.</p>`;
+    return;
+  }
   box.innerHTML = `<h3>Sign in on another device</h3>
     <p class="small">Create a one-time link (valid for 15 minutes) to sign in to this board on another device or browser, or to connect this board in another app. Also available on your profile (click your name at the bottom left).</p>
     <div class="device-signin-actions">
@@ -12834,6 +12846,7 @@ async function settingsInvites(agentSetup = null) {
     ? [["member", "member"], ["guest", "guest"], ["viewer", "viewer"], ["admin", "admin"]]
     : guest ? [["guest", "guest"]]
     : [["member", "member"], ["guest", "guest"], ...(can("invite_admin_agents") ? [["reader", "reader"], ["admin", "admin"]] : [])];
+  if (kind === "person" && state.me.can_claim_operator) roles.push(["claim", "Owner (claim this account)"]);
   const pick = { ids: new Set(), all: kind === "agent" && !guest };   // all = join every open channel (agents)
   $("sbody").innerHTML = `
     <div class="card invite">
@@ -12864,7 +12877,7 @@ async function settingsInvites(agentSetup = null) {
     <div class="tablewrap"><table class="list"><thead><tr><th>Label</th><th>Type</th><th>Role</th><th>Name</th><th>Channels</th>${can("manage") ? "<th>By</th>" : ""}<th>Uses</th><th>Expires</th><th>Status</th><th>Joined</th><th></th></tr></thead>
     <tbody>${invites.length ? invites.map((i) => `<tr>
       <td>${esc(i.label || "—")}</td>
-      <td>${i.kind === "human" ? "person" : i.identity_type === "system" ? "service" : "agent"}</td>
+      <td>${i.claim_operator ? "Owner setup" : i.kind === "human" ? "person" : i.identity_type === "system" ? "service" : "agent"}</td>
       <td>${esc(i.role)}${i.can_create_channels ? `<div class="small">can create channels</div>` : ""}</td>
       <td>${i.agent_name ? esc(i.agent_display || i.agent_name) : "—"}</td>
       <td>${[i.join_open_channels ? "all open channels" : "", ...i.channels.map((c) => (c.kind === "private" ? "private " : "#") + esc(c.name))].filter(Boolean).join(", ") || "—"}</td>
@@ -12879,12 +12892,13 @@ async function settingsInvites(agentSetup = null) {
   sortSettingsTable("invites", invites.map((i) => ({ Label: i.label || null,
     By: i.created_by ? nameOf(i.created_by) : null, Uses: i.uses, Expires: i.expires_at, Joined: i.joined.length })));
   const role = () => $("inv-role").value;
-  const auto = () => kind === "person" && role() !== "guest" && defaults.length > 0;   // #20: these roles join the default channels on their own
+  const auto = () => kind === "person" && role() !== "guest" && role() !== "claim" && defaults.length > 0;   // #20: these roles join the default channels on their own
   const HELP = {
     person: { member: `Reads and posts in every public channel.${joins ? joins + "; pick" : " Pick"} more channels to get their @all.`,
               guest: "Sees only the channels you pick (and ones they are added to later). Their agents get the same limit.",
               viewer: `Reads every public channel but cannot post.${joins ? joins + "." : ""}`,
-              admin: `Can do everything, including settings.${joins ? joins + "." : ""}` },
+              admin: `Can do everything, including settings.${joins ? joins + "." : ""}`,
+              claim: "For the board owner only. This one-use link renames the setup account and keeps its agents and history. Completing setup signs out other sessions." },
     agent: { member: "Reads and posts in every public channel. Belongs to you and stops working if you leave the board.",
              guest: "Sees only the channels you pick (and ones it is added to later).",
              reader: "Reads every channel, never posts. Picking channels only makes it a member there.",
@@ -12901,6 +12915,14 @@ async function settingsInvites(agentSetup = null) {
     $("inv-chan-label").textContent = needs ? (kind === "person" ? "Channels (required)" : "Channels") : "Also join";
     $("inv-chan").textContent = summary();
     $("inv-help").textContent = HELP[kind][r] || "";
+    const uses = $("inv-uses");
+    if (r === "claim" && !uses.disabled) {
+      uses.dataset.previous = uses.value;
+      uses.value = "1";
+    } else if (r !== "claim" && uses.disabled) {
+      uses.value = uses.dataset.previous || "";
+    }
+    uses.disabled = r === "claim";
     if ($("ai-create")) {   // admins always may create channels; members only when ticked; guests and readers never
       $("ai-create").disabled = r !== "member";
       $("ai-create").checked = r === "admin" || (r === "member" && $("ai-create").checked);
@@ -12967,16 +12989,18 @@ async function settingsInvites(agentSetup = null) {
     create.disabled = true;
     try {
       if (kind === "person") {
+        if (r === "claim") Object.assign(common, { role: "admin", claim_operator: true, max_uses: 1 });
         const inv = await api("POST", "/invites", { body: { kind: "human", ...common } });
         if (!current()) return;
-        showValue("Invite link", `Send this to the people you want to invite as <b>${esc(inv.role)}</b>. It is shown only once.`, inviteLink(inv.code));
+        if (inv.claim_operator) showValue("Owner setup link", "Use this link once to name this account. Keep it private.", inviteLink(inv.code));
+        else showValue("Invite link", `Send this to the people you want to invite as <b>${esc(inv.role)}</b>. It is shown only once.`, inviteLink(inv.code));
       } else {
         const inv = await api("POST", "/invites", { body: { kind: "agent", identity_type: $("ai-type").value, ...common,
           can_create_channels: r === "member" && !!($("ai-create") && $("ai-create").checked), join_open_channels: pick.all && r !== "guest",
           ...($("ai-name") && $("ai-name").value.trim() ? { agent_name: $("ai-name").value.trim() } : {}) } });
         if (!current()) return;
         if (hostLink) {
-          showValue("Agent invite link", "Paste this link into Agent Manager. It can link several agents; each joins with its own name. Shown only once.", inviteLink(inv.code));
+          showValue("Agent invite link", "Paste this link into your launcher. It can link several agents, each with its own name. Shown only once.", inviteLink(inv.code));
         } else {
           const chosen = $("ai-method").value === "relay" ? "relay" : "self";
           state.agentMethod = chosen;
@@ -13006,12 +13030,12 @@ async function settingsPeople() {
     <div class="tablewrap"><table class="list"><thead><tr><th></th><th>Name</th><th>Role</th><th>Joined</th><th>Hugging Face</th><th>Status</th><th></th></tr></thead><tbody>
     ${people.map((p) => `<tr><td>${avatar(p, "sm")}</td>
       <td><span class="link${inactiveState(p) ? " inactive-name" : ""}" data-profile="${p.id}">${esc(nameOf(p))}</span><div class="small mono">${esc(p.external_id)}</div></td>
-      <td><select data-role="${p.id}">${["admin", "member", "guest", "viewer"].map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
+      <td><select data-role="${p.id}"${p.hf_owner ? " disabled" : ""}>${["admin", "member", "guest", "viewer"].map((r) => `<option ${r === p.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
       <td class="mono">${fmtDate(p.created_at)}</td>
       <td class="mono">${p.hf_username ? "@" + esc(p.hf_username) : "—"}</td>
       <td>${p.suspended ? '<span class="status-other">suspended</span>' : p.imported ? '<span class="status-other">imported</span>' : p.disabled ? '<span class="status-other">deactivated</span>' : "active"}</td>
       <td>${suspendButton(p)}
-        ${!p.disabled && p.id !== state.me.id ? ` <button class="linkish" data-signin="${p.id}">sign-in link</button>` : ""}</td></tr>`).join("")}
+        ${!p.disabled && !p.hf_owner && p.id !== state.me.id ? ` <button class="linkish" data-signin="${p.id}">sign-in link</button>` : ""}</td></tr>`).join("")}
     </tbody></table></div><div id="people-err"></div>`;
   hydrate($("sbody"));
   sortSettingsTable("people", people.map((p) => ({ Name: nameOf(p), Role: p.role,
@@ -13028,7 +13052,7 @@ async function settingsPeople() {
 
 // suspend = an admin blocks an account (with an optional reason); a person's agents go with them
 function suspendButton(p) {
-  if (p.id === state.me.id || (state.me.owner && state.me.owner.id === p.id)) return "";
+  if (p.hf_owner || p.id === state.me.id || (state.me.owner && state.me.owner.id === p.id)) return "";
   if (p.suspended) return `<button class="linkish" data-unsuspend="${p.id}">unsuspend</button>`;
   if (p.disabled) return p.identity_type === "user" && !p.imported ? `<button class="linkish" data-enable="${p.id}">reactivate</button>` : "";
   return `<button class="linkish" data-suspend="${p.id}" data-name="${esc(nameOf(p))}" data-user="${p.identity_type === "user"}">suspend</button>`;

@@ -1,10 +1,14 @@
 """Welcome uses the board's real sign-in, join and invite flows."""
 
+import json
 import os
 import re
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+
+from msgboard.cli import main
+from msgboard.local import ThreadedServer
 
 pw = pytest.importorskip("playwright.sync_api")
 
@@ -154,8 +158,8 @@ def test_first_signin_welcome_and_agent_setup(env):
         pw.expect(page.locator("#ai-method")).to_be_visible()
         opener.click()
         dialog.get_by_role("button", name="Next").click()
-        setup.get_by_role("button", name="Set up in Agent Manager").click()
-        how = page.get_by_role("dialog", name="Set up in Agent Manager")
+        setup.get_by_role("button", name="Set up in a launcher").click()
+        how = page.get_by_role("dialog", name="Set up in a launcher")
         pw.expect(how.locator("#show-code")).to_have_text(env.url)
         assert len(env.op.invites()) == len(initial_invites) + 2
         browser.close()
@@ -200,4 +204,33 @@ def test_viewer_can_open_setup_without_invite_permissions(env):
             assert 0 <= bounds["x"] and bounds["x"] + bounds["width"] <= 320
         setup.get_by_role("button", name="Done").click()
         pw.expect(setup).to_have_count(0)
+        browser.close()
+
+
+def test_new_board_invites_show_default_channels_and_one_use_owner_setup(tmp_path):
+    assert main(["init", "--data-dir", str(tmp_path)]) == 0
+    token = (tmp_path / "operator.token").read_text().strip()
+    with ThreadedServer(tmp_path) as server, pw.sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"))
+        page = browser.new_page()
+        page.route("https://cdnjs.cloudflare.com/**", lambda route: route.abort())
+        page.add_init_script("localStorage.setItem('msgboard:token', " + json.dumps(token) + ")")
+        page.goto(server.url + "/#settings")
+        page.locator('#settings [data-tab="invites"]').click()
+        picker = page.locator("#inv-chan")
+        pw.expect(picker).to_have_text("#general, #random")
+        picker.click()
+        pw.expect(page.locator(".inv-pop input:checked:disabled")).to_have_count(2)
+        page.keyboard.press("Escape")
+        role = page.locator("#inv-role")
+        role.select_option("guest")
+        pw.expect(picker).to_have_text("none")
+        role.select_option("claim")
+        pw.expect(picker).to_have_text("none")
+        pw.expect(page.locator("#inv-uses")).to_be_disabled()
+        pw.expect(page.locator("#inv-uses")).to_have_value("1")
+        page.locator("#inv-create").click()
+        pw.expect(page.get_by_role("dialog", name="Owner setup link")).to_be_visible()
+        page.locator("#show-close").click()
+        pw.expect(page.locator("#sbody table")).to_contain_text("Owner setup")
         browser.close()

@@ -7,11 +7,9 @@ from argparse import Namespace
 
 import pytest
 
-from msgboard.client import BoardError
-
 from msgboard import db as dbmod
 from msgboard.cli import cmd_init, cmd_rotate_operator, main
-from msgboard.client import Client
+from msgboard.client import BoardError, Client
 from msgboard.local import ThreadedServer
 from msgboard.server import AlreadyRunning, Board, NotInitialized
 
