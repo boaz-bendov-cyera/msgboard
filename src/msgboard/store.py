@@ -793,8 +793,10 @@ def update_prefs(conn, p: Principal, changes, now: float) -> dict:
     for field, what in (("channel_groups", "channel groups"), ("dm_groups", "direct message groups")):
         if field + "_rev" in changes:
             base = changes[field + "_rev"]
-            if field not in changes or not isinstance(base, int) or isinstance(base, bool):
-                raise bad_request(f"{field}_rev must be an integer sent with {field}")
+            has_layout = field in changes or (field == "dm_groups" and "dm_order" in changes)
+            if not has_layout or not isinstance(base, int) or isinstance(base, bool):
+                required = "dm_groups or dm_order" if field == "dm_groups" else field
+                raise bad_request(f"{field}_rev must be an integer sent with {required}")
             # Every write of the groups bumps their revision, which is kept even when the list is cleared.
             if base != prefs.get(field + "_rev", 0):
                 raise ApiError(409, "groups_changed", f"your {what} changed since you loaded them; reload and retry",
@@ -913,6 +915,9 @@ def update_prefs(conn, p: Principal, changes, now: float) -> dict:
             prefs["dm_order"] = list(dict.fromkeys(order))
         else:
             prefs.pop("dm_order", None)
+        # An order-only write must invalidate stale group edits that also send the order.
+        if "dm_groups" not in changes:
+            prefs["dm_groups_rev"] = prefs.get("dm_groups_rev", 0) + 1
     if "hidden_dms" in changes:
         hidden = changes["hidden_dms"]
         if hidden is not None and (not isinstance(hidden, list) or len(hidden) > 1000

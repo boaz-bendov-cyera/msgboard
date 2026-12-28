@@ -5822,7 +5822,9 @@ function sidebarOrder(saved = (state.me.prefs && state.me.prefs.channel_order) |
 }
 // Every DM of yours, hidden ones included, so hiding and restoring one keeps its place.
 function dmSidebarOrder(saved = (state.me.prefs && state.me.prefs.dm_order) || []) {
-  return orderedSidebarChannels(undefined, saved).filter((c) => c.kind === "dm" && !observing(c)).map((c) => c.id);
+  // On a 409 retry the saved order can include DMs this tab hasn't fetched yet.
+  const known = state.channels.filter((c) => c.kind === "dm" && !observing(c)).map((c) => c.id);
+  return [...new Set([...saved, ...known])];
 }
 // Edits applied to the last saved layout: take id out of every group and into groupId (none: ungrouped),
 // and put it before or after neighbor in the order (none: at the end).

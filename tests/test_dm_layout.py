@@ -39,6 +39,10 @@ def test_dm_layout_prefs_are_validated_guarded_and_separate_from_channels(env):
         assert r.status_code == 409 and r.json()["error"]["code"] == "groups_changed"
         assert r.json()["error"]["details"] == {"dm_groups_rev": 1}
         assert sam.me()["prefs"]["dm_groups"][0]["channels"] == [d_bot]
+        # The same revision guards an order-only write.
+        assert h.put("/me/prefs", json={"dm_order": [d_ana, d_bot], "dm_groups_rev": 1}).json()["dm_groups_rev"] == 2
+        assert h.put("/me/prefs", json={"dm_order": [], "dm_groups_rev": 1}).status_code == 409
+        assert sam.me()["prefs"]["dm_order"] == [d_ana, d_bot]
     # Hiding and restoring a DM, or a message reopening it, keeps its place and group.
     layout = {k: sam.me()["prefs"][k] for k in ("dm_order", "dm_groups", "dm_groups_rev")}
     sam.hide_dm(d_bot)
@@ -152,6 +156,7 @@ def test_dm_order_and_groups_in_the_desktop_and_phone_sidebar(env, tmp_path):
         e = sam.open_dm(info["id"])["id"]
         peers[0][2].post(a, "a message does not reorder")
         page.reload()
+        pw.expect(row(e)).to_be_visible()
         assert order(page) == [c, e] and order(page, "#dm-groups") == [d, a, b]
         pw.expect(page.locator("#dm-groups .group-name")).to_have_text(["Humans", "Agents <team>"])
         page.screenshot(path=str(tmp_path / "dm-groups-desktop.png"))
@@ -189,6 +194,20 @@ def test_dm_order_and_groups_in_the_desktop_and_phone_sidebar(env, tmp_path):
         assert order(mobile, "#dm-groups") == [a, b, e, c]
         assert mobile.locator("body").evaluate("el => el.scrollWidth <= innerWidth")
         mobile.screenshot(path=str(tmp_path / "dm-groups-phone.png"))
+        # A stale tab retries while its channel list is still missing a new, already ordered DM.
+        page.reload()
+        pw.expect(row(a)).to_be_visible()
+        page.route("**/v1/channels", lambda route: route.abort())
+        info, _, _ = env.agent("flo", owner=sam)
+        f = sam.open_dm(info["id"])["id"]
+        prefs = sam.me()["prefs"]
+        with env.http(token) as h:
+            h.put("/me/prefs", json={"dm_order": [f, *prefs["dm_order"]]}).raise_for_status()
+        pw.expect(row(f)).to_have_count(0)
+        page.get_by_role("button", name="Move direct message with bea", exact=True).click()
+        with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/me/prefs") and r.status == 409):
+            saved(page, lambda: page.get_by_role("menuitem", name="Move up", exact=True).click())
+        assert sam.me()["prefs"]["dm_order"] == [f, d, b, a, e, c]
         # None of this touched the channel layout.
         prefs = sam.me()["prefs"]
         assert {k: prefs[k] for k in channel_layout} == channel_layout and prefs["channel_groups_rev"] == channel_rev

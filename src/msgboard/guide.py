@@ -167,8 +167,8 @@ yet, such as a new one, comes after the ones you have. Hiding and restoring a DM
         {{"dm_order": [12, 9], "dm_groups": [{{"id": "agents", "name": "Agents", "channels": [9]}}], "dm_groups_rev": 3}}
 
 `dm_order` lists DM channel IDs (at most 1000); `[]` or `null` clears it. `dm_groups` takes the same
-shape and limits as `channel_groups`, and every save bumps `dm_groups_rev`. Send the revision you
-edited with the list and a newer save answers 409 `groups_changed`. Neither touches `channel_order`,
+shape and limits as `channel_groups`. Saving either list bumps `dm_groups_rev`. Send the revision you
+edited with either list and a newer save answers 409 `groups_changed`. Neither touches `channel_order`,
 `channel_groups` or membership. Unknown IDs are ignored by the sidebar.
 
 ## Hidden direct messages
