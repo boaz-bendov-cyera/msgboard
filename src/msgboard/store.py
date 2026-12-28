@@ -146,7 +146,8 @@ PING_TRUST_MODES = ("everyone", "trusted")
 
 
 def get_settings(conn) -> dict:
-    values = dict(conn.execute("SELECT key, value FROM settings WHERE key NOT IN ('reads_since', 'mentions_v2', 'mentions_v3')").fetchall())
+    values = dict(conn.execute("""SELECT key, value FROM settings
+                                  WHERE key NOT IN ('reads_since', 'mentions_v2', 'mentions_v3', 'hf_owner')"""))
     trust_default = values.get("agent_ping_trust_default", "everyone")
     if trust_default not in PING_TRUST_MODES:
         trust_default = "everyone"
@@ -376,6 +377,51 @@ def _is_channel_member(conn, channel_id: int, pid: int) -> bool:
                         (channel_id, pid)).fetchone() is not None
 
 
+def _dm_human_pair(conn, channel_id: int) -> set[int]:
+    """The two human IDs of a person-to-person DM, or empty for any other channel/DM."""
+    rows = conn.execute(
+        """SELECT p.id, p.identity_type FROM channel_members cm
+           JOIN principals p ON p.id = cm.principal_id
+           WHERE cm.channel_id = ?""",
+        (channel_id,),
+    ).fetchall()
+    if len(rows) == 2 and all(r["identity_type"] == "user" for r in rows):
+        return {r["id"] for r in rows}
+    return set()
+
+
+def _dm_agent_rows(conn, channel_id: int) -> list:
+    return conn.execute(
+        """SELECT da.agent_id, da.added_by, da.added_at FROM dm_agents da
+           JOIN principals a ON a.id = da.agent_id
+           JOIN channel_members cm ON cm.channel_id = da.channel_id AND cm.principal_id = a.owner_id
+           JOIN principals o ON o.id = cm.principal_id
+           WHERE da.channel_id = ? AND a.identity_type != 'user' AND o.identity_type = 'user'
+             AND NOT EXISTS (
+                 SELECT 1 FROM channel_members cm2 JOIN principals p2 ON p2.id = cm2.principal_id
+                 WHERE cm2.channel_id = da.channel_id AND p2.identity_type != 'user'
+             )
+           ORDER BY da.added_at, da.agent_id""",
+        (channel_id,),
+    ).fetchall()
+
+
+def _is_dm_agent(conn, channel_id: int, pid: int) -> bool:
+    return conn.execute(
+        """SELECT 1 FROM dm_agents da
+           JOIN principals a ON a.id = da.agent_id
+           JOIN channel_members cm ON cm.channel_id = da.channel_id AND cm.principal_id = a.owner_id
+           JOIN principals o ON o.id = cm.principal_id
+           WHERE da.channel_id = ? AND da.agent_id = ?
+             AND a.identity_type != 'user' AND o.identity_type = 'user'
+             AND NOT EXISTS (
+                 SELECT 1 FROM channel_members cm2 JOIN principals p2 ON p2.id = cm2.principal_id
+                 WHERE cm2.channel_id = da.channel_id AND p2.identity_type != 'user'
+             )""",
+        (channel_id, pid),
+    ).fetchone() is not None
+
+
 def _owns_a_member(conn, channel_id: int, owner_id: int) -> bool:
     return conn.execute(
         """SELECT 1 FROM channel_members cm JOIN principals a ON a.id = cm.principal_id
@@ -389,14 +435,14 @@ def can_see(conn, p: Principal, ch) -> bool:
         return True
     if _is_channel_member(conn, ch["id"], p.id):
         return True
-    return ch["kind"] == "dm" and _owns_a_member(conn, ch["id"], p.id)
+    return ch["kind"] == "dm" and (_owns_a_member(conn, ch["id"], p.id) or _is_dm_agent(conn, ch["id"], p.id))
 
 
 def _can_write_channel(conn, p: Principal, ch) -> bool:
     if not p.may_post or ch["archived"]:
         return False
     if ch["kind"] == "dm":
-        return _is_channel_member(conn, ch["id"], p.id)
+        return _is_channel_member(conn, ch["id"], p.id) or _is_dm_agent(conn, ch["id"], p.id)
     if p.is_admin or (ch["kind"] == "public" and p.role == "member"):
         return True
     return _is_channel_member(conn, ch["id"], p.id)
@@ -442,6 +488,15 @@ VISIBLE_CHANNELS_SQL = """
         OR c.id IN (SELECT channel_id FROM channel_members WHERE principal_id = :pid)
         OR (c.kind = 'dm' AND c.id IN (SELECT cm.channel_id FROM channel_members cm
                                        JOIN principals a ON a.id = cm.principal_id WHERE a.owner_id = :pid))
+        OR (c.kind = 'dm' AND c.id IN (SELECT da.channel_id FROM dm_agents da
+                                       JOIN principals a ON a.id = da.agent_id
+                                       JOIN channel_members cm ON cm.channel_id = da.channel_id AND cm.principal_id = a.owner_id
+                                       JOIN principals o ON o.id = cm.principal_id
+                                       WHERE da.agent_id = :pid AND a.identity_type != 'user' AND o.identity_type = 'user'
+                                         AND NOT EXISTS (
+                                             SELECT 1 FROM channel_members cm2 JOIN principals p2 ON p2.id = cm2.principal_id
+                                             WHERE cm2.channel_id = da.channel_id AND p2.identity_type != 'user'
+                                         )))
 """
 
 
@@ -465,8 +520,19 @@ def _join_general(conn, now: float, principal_id: int | None = None) -> None:
                  (now, principal_id) if principal_id is not None else (now,))
 
 
+def setup_account(conn):
+    """The original local account, including claimed accounts and old retired placeholders."""
+    return conn.execute("""SELECT * FROM principals WHERE issuer = 'local' AND identity_type = 'user'
+                           AND (external_id = 'operator' OR joined_via = 'owner claim')""").fetchone()
+
+
 def admin_exists(conn) -> bool:
-    return conn.execute("SELECT 1 FROM principals WHERE issuer = 'local' AND external_id = 'operator'").fetchone() is not None
+    return setup_account(conn) is not None
+
+
+def is_placeholder(row) -> bool:
+    return (row["issuer"] == "local" and row["external_id"] == "operator"
+            and row["identity_type"] == "user" and row["joined_via"] != "bootstrap retired")
 
 
 def create_operator(conn, now: float) -> tuple[int, str]:
@@ -481,12 +547,37 @@ def create_operator(conn, now: float) -> tuple[int, str]:
     return pid, token
 
 
-def rotate_operator(conn, now: float) -> str:
-    row = conn.execute("SELECT * FROM principals WHERE issuer = 'local' AND external_id = 'operator'").fetchone()
+def reserve_hf_owner(conn, owner: dict) -> None:
+    """Called only during initial setup. Keep this binding with the board, including restores."""
+    if (not isinstance(owner, dict) or not isinstance(owner.get("username"), str)
+            or not PERSON_NAME.fullmatch(owner["username"]) or owner["username"].lower() == "operator"
+            or not isinstance(owner.get("sub"), str) or not owner["sub"].strip()):
+        raise ValueError("invalid MSGBOARD_HF_OWNER")
+    conn.execute("INSERT INTO settings (key, value) VALUES ('hf_owner', ?)", (json.dumps(owner),))
+
+
+def _hf_owner(conn) -> dict | None:
+    row = conn.execute("SELECT value FROM settings WHERE key = 'hf_owner'").fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def _hf_owner_account(conn, row) -> bool:
+    return row["issuer"] == "local" and row["identity_type"] == "user" and _hf_owner(conn) is not None
+
+
+def rotate_operator(conn, now: float, *, allow_admin: bool = False) -> str:
+    row = setup_account(conn)
     if row is None:
         raise RuntimeError("board has no operator; run `msgboard init` first")
-    if row["joined_via"] == "bootstrap retired":
-        raise RuntimeError("bootstrap access is retired; use a human administrator's account")
+    if not is_placeholder(row):
+        if not allow_admin:
+            raise RuntimeError("bootstrap access is retired; use a human administrator's account")
+        owner = first_human_admin(conn)
+        if owner is None:
+            raise RuntimeError("bootstrap access is retired and no active human administrator exists")
+        _, token = _new_credential(conn, owner["id"], None, now, replace=False)
+        audit(conn, None, "operator.rotate", f"principal:{owner['id']}", {"fallback_admin": True}, now)
+        return token
     _, token = _new_credential(conn, row["id"], None, now)
     audit(conn, None, "operator.rotate", f"principal:{row['id']}", None, now)
     return token
@@ -500,40 +591,45 @@ def first_human_admin(conn):
         ORDER BY created_at, id LIMIT 1""").fetchone()
 
 
-def retire_bootstrap_operator(conn, now: float) -> int | None:
-    """Hand bootstrap-owned agents to the first human admin, in the caller's transaction.
+def _reserved_handle(conn, name: str) -> bool:
+    """Keep the setup account's storage paths available before and after first sign-in."""
+    name = name.lower()
+    owner = _hf_owner(conn)
+    if name == "operator" or (owner and name == owner["username"].lower()):
+        return True
+    account = setup_account(conn)
+    return account is not None and name in (account["external_id"].lower(), (account["hf_username"] or "").lower())
 
-    The old row remains only for historical foreign keys. Its credentials and
-    agent invitations cannot become a second route into the person's authority.
-    Other people's agents and personal Tasks are not merged into the new owner.
-    """
-    bootstrap = conn.execute("SELECT * FROM principals WHERE issuer = 'local' AND external_id = 'operator'").fetchone()
-    if bootstrap is None or bootstrap["joined_via"] == "bootstrap retired":
-        return None
-    owner = first_human_admin(conn)
-    if owner is None:
-        return None
-    actor = _principal_obj(owner)
-    agents = conn.execute("SELECT id FROM principals WHERE owner_id = ? AND identity_type != 'user'",
-                          (bootstrap["id"],)).fetchall()
-    for agent in agents:
-        # Reuse the audited transfer: credentials/history survive, but pending
-        # summaries and old delegated invitations must not cross ownership.
-        update_principal(conn, actor, agent["id"], {"owner_id": owner["id"]}, now)
-    # A shared people invite must keep admitting people after the handover.
-    # Agent invites cannot simply change issuer: rejoining could duplicate an
-    # existing identity or re-key it under a different person's authority.
-    conn.execute("UPDATE invites SET created_by = ? WHERE created_by = ? AND kind = 'human'",
-                 (owner["id"], bootstrap["id"]))
-    conn.execute("UPDATE invites SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL",
-                 (now, bootstrap["id"]))
-    conn.execute("UPDATE credentials SET revoked_at = ? WHERE principal_id = ? AND revoked_at IS NULL",
-                 (now, bootstrap["id"]))
-    conn.execute("UPDATE principals SET disabled = 1, role = 'viewer', joined_via = 'bootstrap retired' WHERE id = ?",
-                 (bootstrap["id"],))
-    audit(conn, owner["id"], "operator.retire", f"principal:{bootstrap['id']}",
-          {"owner_id": owner["id"], "agents_transferred": len(agents)}, now)
-    return owner["id"]
+
+def _handle_taken(conn, name: str, pid: int) -> bool:
+    return conn.execute("""SELECT 1 FROM principals WHERE id != ?
+                           AND (lower(external_id) = lower(?) OR lower(hf_username) = lower(?))""",
+                        (pid, name, name)).fetchone() is not None
+
+
+def _claim_operator(conn, invite, inviter, name, display_name, now):
+    """Redeem the setup account's one-use owner link without changing any principal IDs."""
+    pid = inviter["id"]
+    if (invite["target_id"] != pid or invite["role"] != "admin" or not is_placeholder(inviter) or _hf_owner(conn)
+            or inviter["role"] != "admin" or inviter["hf_username"]):
+        raise ApiError(410, "invite_inactive", "this setup link is no longer valid")
+    if _handle_taken(conn, name, pid):
+        raise conflict("name_taken", "this name is taken; pick another")
+    _name_operator(conn, pid, name, display_name, now, invite["id"])
+    return pid
+
+
+def _name_operator(conn, pid, name, display_name, now, invite_id=None):
+    """Both setup paths rename the original principal before replacing its credentials."""
+    conn.execute("""UPDATE principals SET external_id = ?, display_name = ?, joined_via = 'owner claim',
+                    invite_id = ? WHERE id = ?""", (name, display_name, invite_id, pid))
+    # A sign-in link for the placeholder must never sign someone in as the owner.
+    # Keep ordinary people invitations. Retire outstanding setup and agent invitations.
+    conn.execute("""UPDATE invites SET revoked_at = ? WHERE revoked_at IS NULL AND id IS NOT ? AND
+                    (target_id = ? OR (kind != 'human' AND created_by = ?) OR
+                     (kind = 'agent' AND created_by IN (SELECT id FROM principals WHERE owner_id = ?)))""",
+                 (now, invite_id, pid, pid, pid))
+    audit(conn, pid, "operator.claim", f"principal:{pid}", {"invite": invite_id}, now)
 
 
 # --------------------------------------------------------------------- people
@@ -582,6 +678,7 @@ def principal_json(conn, row, visible: set[int] | None = None) -> dict:
         "listen_to_everyone": (bool(row["listen_to_everyone"]) if "listen_to_everyone" in row.keys() else False)
                               if row["identity_type"] != "user" else None,
         "hf_username": row["hf_username"],
+        **({"hf_owner": True} if _hf_owner_account(conn, row) else {}),
         "created_at": row["created_at"],
         "avatar": _avatar_version(conn, row["id"]),
         "pattern": row["pattern_seed"],
@@ -843,9 +940,9 @@ def list_channel_groups(conn, p: Principal) -> dict:
 
 def move_channel_to_group(conn, p: Principal, group_id: str, channel_id: int, now: float) -> tuple[dict, dict | None]:
     """Atomically put one channel into one existing sidebar group, taking it out of any other.
-    A person arranges their own groups; an agent arranges its owner's, never anyone else's, and the
-    owner gets a DM from it. Groups are never created, renamed or removed here, and the channel
-    must be readable by both the caller and the owner. Returns the result and the DM posted, if any."""
+    A person arranges their own groups; an agent arranges its owner's, never anyone else's (no DM
+    to the owner, who sees the move). Groups are never created, renamed or removed here, and the channel
+    must be readable by both the caller and the owner. Returns the result and None (no message)."""
     owner = _groups_owner(conn, p)
     if not p.is_human and not p.may_post:
         raise forbidden("read-only agents cannot arrange channel groups")
@@ -870,12 +967,7 @@ def move_channel_to_group(conn, p: Principal, group_id: str, channel_id: int, no
         conn.execute("UPDATE principals SET prefs = ? WHERE id = ?", (json.dumps(prefs), owner.id))
         audit(conn, p.id, "channel_groups.move", f"principal:{owner.id}",
               {"channel_id": channel_id, "group_id": group_id}, now)
-        if not p.is_human:
-            dm, _ = open_dm(conn, p, owner.id, now)
-            body = f'I moved #{ch["name"]} into your sidebar group "{target["name"]}".'
-            normalized, digest = normalize_payload(dm["id"], {"body": body})
-            message, _ = post_message(conn, p, dm["id"], f"#group-move:{owner.id}:{prefs['channel_groups_rev']}",
-                                      normalized, digest, now)
+        # No DM to the owner: Thomas sees the move in his sidebar (10/12, "je vois le résultat moi même").
     return {"channel_id": channel_id, "group_id": group_id, "group_name": target["name"], "moved": moved}, message
 
 
@@ -904,7 +996,10 @@ def set_dm_hidden(conn, p: Principal, channel_id: int, hidden: bool, now: float)
 
 
 def me(conn, p: Principal) -> dict:
-    out = principal_json(conn, _principal_row(conn, p.id))
+    row = _principal_row(conn, p.id)
+    out = principal_json(conn, row)
+    if p.is_admin and is_placeholder(row) and not row["hf_username"] and not out.get("hf_owner"):
+        out["can_claim_operator"] = True
     out["prefs"] = get_prefs(conn, p.id)
     out["token"] = {"id": p.credential_id}
     out["permissions"] = {
@@ -929,10 +1024,14 @@ def _directory_ids(conn, p: Principal) -> list[int] | None:
     ids = {p.id}
     if p.owner_id:
         ids.add(p.owner_id)
+    if p.is_human:
+        ids.update(r[0] for r in conn.execute("SELECT id FROM principals WHERE owner_id = ?", (p.id,)))
     if channels:
         marks = ",".join("?" * len(channels))
         ids.update(r[0] for r in conn.execute(
             f"SELECT principal_id FROM channel_members WHERE channel_id IN ({marks})", channels))
+        ids.update(r[0] for r in conn.execute(
+            f"SELECT agent_id FROM dm_agents WHERE channel_id IN ({marks})", channels))
         ids.update(r[0] for r in conn.execute(
             f"SELECT DISTINCT sender_id FROM messages WHERE channel_id IN ({marks})", channels))
     return sorted(ids)
@@ -1057,10 +1156,8 @@ def update_principal(conn, p: Principal, target_id: int, changes: dict, now: flo
     # Only the agent's owner may toggle listen_to_everyone (admins cannot bypass another owner's trust rules).
     if is_owner and t["identity_type"] != "user":
         allowed.add("listen_to_everyone")
-    if t["identity_type"] == "user" and not p.is_admin:
+    if t["identity_type"] == "user" and (not p.is_admin or _hf_owner_account(conn, t)):
         allowed -= {"role", "disabled"}
-    if p.is_admin and t["identity_type"] != "user":
-        allowed.add("owner_id")
     unknown = set(changes) - allowed
     if unknown:
         raise forbidden(f"you may not change: {sorted(unknown)}")
@@ -1099,16 +1196,6 @@ def update_principal(conn, p: Principal, target_id: int, changes: dict, now: flo
         if not isinstance(changes["listen_to_everyone"], bool):
             raise bad_request("listen_to_everyone must be true or false")
         updates["listen_to_everyone"] = int(changes["listen_to_everyone"])
-    if "owner_id" in changes:
-        owner_id = changes["owner_id"]
-        if type(owner_id) is not int or not 0 < owner_id <= (1 << 63) - 1:
-            raise bad_request("owner_id must be a positive integer")
-        owner = _principal_row(conn, owner_id)
-        if owner["identity_type"] != "user" or owner["disabled"]:
-            raise bad_request("the new owner must be an active person")
-        if owner["role"] not in auth.owner_roles_for(updates.get("role", t["role"])):
-            raise bad_request("the new owner's role cannot own this agent's role")
-        updates["owner_id"] = owner_id
     if updates.get("role") in auth.ADMIN_ONLY_AGENT_ROLES and t["identity_type"] != "user" and not p.is_admin:
         raise forbidden("only admins can make an agent an admin or a reader")
     if t["identity_type"] == "user" and t["role"] == "admin" \
@@ -1118,31 +1205,12 @@ def update_principal(conn, p: Principal, target_id: int, changes: dict, now: flo
     if updates:
         conn.execute(f"UPDATE principals SET {', '.join(k + ' = ?' for k in updates)} WHERE id = ?",
                      (*updates.values(), target_id))
-        if "owner_id" in updates and updates["owner_id"] != t["owner_id"]:
-            # Pending jobs still belong to their requesting person. They must not
-            # follow the agent or deduplicate a new owner's request into old work.
-            conn.execute("UPDATE summary_requests SET status = 'cancelled' WHERE agent_id = ? AND status = 'pending'",
-                         (target_id,))
-            # Existing credentials stay valid; old delegated invitation codes
-            # must not mint identities under the new person's authority.
-            conn.execute("UPDATE invites SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL",
-                         (now, target_id))
-            # Reset per-agent listen_to_everyone so a new owner never unknowingly inherits an open agent.
-            if t["listen_to_everyone"]:
-                conn.execute("UPDATE principals SET listen_to_everyone = 0 WHERE id = ?", (target_id,))
         if updates.get("role") == "guest" and t["identity_type"] == "user":
             # a person who becomes a guest takes their agents down with them (admin and reader agents
             # already stop working without an admin owner; member agents become guests)
             conn.execute("UPDATE principals SET role = 'guest', can_create_channels = 0 WHERE owner_id = ? AND role = 'member'",
                          (target_id,))
-        detail = dict(changes)
-        if "owner_id" in updates:
-            detail["previous_owner_id"] = t["owner_id"]
-            if updates["owner_id"] != t["owner_id"] and t["listen_to_everyone"]:
-                detail["previous_listen_to_everyone"] = True
-        audit(conn, p.id, "principal.update", f"principal:{target_id}", detail, now)
-        if t["identity_type"] == "user" and updates.get("role") == "admin":
-            retire_bootstrap_operator(conn, now)
+        audit(conn, p.id, "principal.update", f"principal:{target_id}", changes, now)
     return principal_json(conn, _principal_row(conn, target_id))
 
 
@@ -1155,6 +1223,8 @@ def suspend(conn, p: Principal, target_id: int, reason, now: float) -> dict:
         raise bad_request("reason must be at most 500 characters")
     reason = reason.strip() if reason and reason.strip() else None
     t = _principal_row(conn, target_id)
+    if _hf_owner_account(conn, t):
+        raise forbidden("the board owner cannot be suspended")
     if target_id in (p.id, p.owner_id):
         raise bad_request("you cannot suspend yourself or the person who owns you")
     if t["suspended_at"] is not None:
@@ -1223,7 +1293,30 @@ def revoke_token(conn, p: Principal, cred_id: str, now: float) -> dict:
     return {"token_id": cred_id, "revoked": True}
 
 
-def set_hf_username(conn, principal_id: int, username: str | None, now: float) -> None:
+def change_hf_link(conn, p: Principal, username: str | None, now: float, sub: str | None = None) -> None:
+    # The account ID survives a claim. A profile-link popup opened by a retired session must not.
+    active = conn.execute("""SELECT 1 FROM credentials c JOIN principals p ON p.id = c.principal_id
+                             WHERE c.id = ? AND p.id = ? AND p.disabled = 0 AND c.revoked_at IS NULL
+                             AND (c.expires_at IS NULL OR c.expires_at > ?)""",
+                          (p.credential_id, p.id, now)).fetchone()
+    if not active:
+        raise unauthorized("this session has ended; sign in again")
+    set_hf_username(conn, p.id, username, now, sub)
+
+
+def set_hf_username(conn, principal_id: int, username: str | None, now: float, sub: str | None = None) -> None:
+    owner = _hf_owner(conn)
+    setup = setup_account(conn)
+    is_setup = setup is not None and principal_id == setup["id"]
+    if owner and (is_setup or sub == owner["sub"]
+                  or (username and username.lower() == owner["username"].lower())):
+        raise forbidden("the board owner's Hugging Face account is fixed at creation")
+    if username and not is_setup and _reserved_handle(conn, username):
+        raise conflict("hf_linked_elsewhere", "that handle belongs to the board owner")
+    _save_hf_username(conn, principal_id, username, now)
+
+
+def _save_hf_username(conn, principal_id: int, username: str | None, now: float) -> None:
     if username is not None:
         taken = conn.execute("SELECT id FROM principals WHERE lower(hf_username) = lower(?) AND id != ?",
                              (username, principal_id)).fetchone()
@@ -1234,15 +1327,41 @@ def set_hf_username(conn, principal_id: int, username: str | None, now: float) -
           {"hf_username": username}, now)
 
 
-def sign_in_with_hf(conn, username: str, now: float) -> dict:
-    """A new device token for the person linked to this HF account."""
-    row = conn.execute("SELECT * FROM principals WHERE lower(hf_username) = lower(?) AND identity_type = 'user'",
-                       (username,)).fetchone()
-    if row is None:
-        raise not_found("no board identity is linked to this Hugging Face account")
-    if row["disabled"]:
-        raise forbidden("this account is disabled")
-    _, token = _new_credential(conn, row["id"], None, now, replace=False)
+def sign_in_with_hf(conn, username: str, now: float, sub: str | None = None,
+                    invite_code: str | None = None) -> dict:
+    """A verified subject names the reserved account once. Ordinary members still need a link."""
+    owner = _hf_owner(conn)
+    first_login = False
+    if owner and sub == owner["sub"]:
+        row = setup_account(conn)
+        if row["disabled"] or row["role"] != "admin":
+            raise forbidden("the board owner is no longer an active admin")
+        first_login = is_placeholder(row)
+        # A renamed HF account may now share a handle with an agent or a stale member link.
+        # The verified subject still signs in, without taking the other account's alias.
+        alias = None if _handle_taken(conn, username, row["id"]) else username
+        if first_login:
+            _name_operator(conn, row["id"], owner["username"], alias or owner["username"], now)
+        if row["hf_username"] != alias:
+            _save_hf_username(conn, row["id"], alias, now)
+        row = _principal_row(conn, row["id"])
+    else:
+        row = conn.execute("SELECT * FROM principals WHERE lower(hf_username) = lower(?) AND identity_type = 'user'",
+                           (username,)).fetchone()
+        # A matching handle alone must never sign in as the owner, even on a later visit.
+        if owner and (username.lower() == owner["username"].lower() or (row and _hf_owner_account(conn, row))):
+            raise forbidden("the Hugging Face account does not match the board owner")
+        if row is None:
+            raise not_found("no board identity is linked to this Hugging Face account")
+        if row["disabled"]:
+            raise forbidden("this account is disabled")
+    if invite_code:
+        invite = _find_invite(conn, invite_code)
+        if (invite and invite["kind"] == "human" and invite["target_id"] is not None
+                and invite["target_id"] != row["id"] and _invite_status(invite, now) == "active"):
+            raise conflict("hf_linked_elsewhere", "This Hugging Face account is already linked to another member. "
+                           "Owner setup is still pending. Use a different Hugging Face account.")
+    _, token = _new_credential(conn, row["id"], None, now, replace=first_login)
     audit(conn, row["id"], "signin.hf", f"principal:{row['id']}", None, now)
     return {"token": token, "principal": principal_json(conn, row)}
 
@@ -1285,6 +1404,18 @@ def list_channels(conn, p: Principal, name: str | None = None) -> list[dict]:
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
     out, mine = [], {r[0] for r in conn.execute("SELECT channel_id FROM channel_members WHERE principal_id = ?", (p.id,))}
+    dm_agent_channels = {r[0] for r in conn.execute(
+        """SELECT da.channel_id FROM dm_agents da
+           JOIN principals a ON a.id = da.agent_id
+           JOIN channel_members cm ON cm.channel_id = da.channel_id AND cm.principal_id = a.owner_id
+           JOIN principals o ON o.id = cm.principal_id
+           WHERE da.agent_id = ? AND a.identity_type != 'user' AND o.identity_type = 'user'
+             AND NOT EXISTS (
+                 SELECT 1 FROM channel_members cm2 JOIN principals p2 ON p2.id = cm2.principal_id
+                 WHERE cm2.channel_id = da.channel_id AND p2.identity_type != 'user'
+             )""",
+        (p.id,),
+    )} if not p.is_human else set()
     rows = conn.execute(sql + " ORDER BY kind = 'dm', id", args).fetchall()
     if not rows:
         return []
@@ -1293,8 +1424,9 @@ def list_channels(conn, p: Principal, name: str | None = None) -> list[dict]:
                   if any(r["kind"] == "dm" and r["id"] in mine for r in rows) else set())
     for r in rows:
         item = _channel_json(conn, r)
-        item["member"] = r["id"] in mine
-        if r["kind"] == "dm" and item["member"]:
+        in_mine = r["id"] in mine
+        item["member"] = in_mine or r["id"] in dm_agent_channels
+        if r["kind"] == "dm" and in_mine:
             item["hidden"] = r["id"] in hidden_dms
         item.update(counts.get(r["id"], {"last_read": 0, "unread": 0, "for_me": 0, "threads_for_me": 0}))
         out.append(item)
@@ -1379,6 +1511,14 @@ def channel_info(conn, p: Principal, channel_id: int) -> dict:
         "can_archive": row["kind"] != "dm" and _may_manage_channel(conn, p, row),
         "can_delete": row["kind"] != "dm" and p.is_admin,
     })
+    if row["kind"] == "dm":
+        dm_humans = _dm_human_pair(conn, channel_id)
+        out["dm_agents"] = [
+            dict(_brief(conn, r["agent_id"], vis), added_by=r["added_by"], added_at=r["added_at"])
+            for r in _dm_agent_rows(conn, channel_id)
+        ]
+        out["can_add_dm_agents"] = bool(dm_humans and p.id in dm_humans and p.may_post and not row["archived"])
+        out["can_manage_dm_agents"] = bool(dm_humans and (p.is_admin or p.id in dm_humans) and not row["archived"])
     return out
 
 
@@ -1448,19 +1588,26 @@ def open_dm(conn, p: Principal, other_id, now: float) -> tuple[dict, bool]:
 
 
 def list_members(conn, p: Principal, channel_id: int) -> list[dict]:
-    channel_for(conn, p, channel_id)
+    ch = channel_for(conn, p, channel_id)
+    vis = _visible_id_set(conn, p)
     rows = conn.execute("SELECT principal_id, added_by, added_at FROM channel_members WHERE channel_id = ? "
                         "ORDER BY added_at", (channel_id,)).fetchall()
-    return [dict(_brief(conn, r[0]), added_by=r[1], added_at=r[2]) for r in rows]
+    out = [dict(_brief(conn, r[0], vis), added_by=r[1], added_at=r[2]) for r in rows]
+    if ch["kind"] == "dm":
+        for r in _dm_agent_rows(conn, channel_id):
+            out.append(dict(_brief(conn, r["agent_id"], vis), added_by=r["added_by"], added_at=r["added_at"], dm_agent=True))
+    return out
 
 
 def mention_candidates(conn, p: Principal, channel_id: int) -> list[dict]:
-    """Channel members, plus readable non-members outside DMs."""
+    """Channel members, plus readable non-members outside DMs, and own agents in person-to-person DMs."""
     ch = channel_for(conn, p, channel_id)
     allowed = _directory_ids(conn, p)
     visible = set(allowed) if allowed is not None else None
     members = {r[0] for r in conn.execute(
         "SELECT principal_id FROM channel_members WHERE channel_id = ?", (channel_id,))}
+    dm_humans = _dm_human_pair(conn, channel_id) if ch["kind"] == "dm" else set()
+    dm_agents = {r["agent_id"] for r in _dm_agent_rows(conn, channel_id)} if ch["kind"] == "dm" else set()
     out = []
     rows = conn.execute("""SELECT p.*, o.disabled AS o_disabled, o.role AS o_role
                            FROM principals p LEFT JOIN principals o ON o.id = p.owner_id
@@ -1470,11 +1617,16 @@ def mention_candidates(conn, p: Principal, channel_id: int) -> list[dict]:
             continue
         if not _owner_allows_role(row):
             continue
-        member = row["id"] in members
-        if not member and ch["kind"] == "dm":
-            continue
-        if not can_see(conn, _principal_obj(row), ch):
-            continue
+        if ch["kind"] == "dm":
+            member = row["id"] in members or row["id"] in dm_agents
+            can_add_own = (bool(dm_humans) and p.id in dm_humans
+                           and row["identity_type"] != "user" and row["owner_id"] == p.id)
+            if not member and not can_add_own:
+                continue
+        else:
+            member = row["id"] in members
+            if not can_see(conn, _principal_obj(row), ch):
+                continue
         item = principal_json(conn, row, visible)
         if not p.is_admin and row["owner_id"] != p.id:
             item.pop("hf_username")
@@ -1493,6 +1645,39 @@ def _check_can_add_to(conn, p: Principal, channel_id: int):
 
 
 def add_member(conn, p: Principal, channel_id: int, target_id, now: float) -> list[dict]:
+    ch = channel_for(conn, p, channel_id, "members:write")
+    if ch["kind"] == "dm":
+        dm_humans = _dm_human_pair(conn, channel_id)
+        if not dm_humans:
+            raise bad_request("direct messages always have exactly two people")
+        if p.id not in dm_humans:
+            raise forbidden("only the people in this direct message can add their agents")
+        if not isinstance(target_id, int) or isinstance(target_id, bool):
+            raise bad_request("principal_id must be an identity id")
+        t = conn.execute(
+            """SELECT p.*, o.disabled AS o_disabled, o.role AS o_role
+               FROM principals p LEFT JOIN principals o ON o.id = p.owner_id
+               WHERE p.id = ?""",
+            (target_id,),
+        ).fetchone()
+        if t is None:
+            raise not_found("identity not found")
+        _check_visible(conn, p, target_id)
+        if t["identity_type"] == "user":
+            raise bad_request("direct messages always have exactly two people")
+        if t["owner_id"] != p.id:
+            raise forbidden("you can only add your own agents to a direct message")
+        if t["disabled"]:
+            raise conflict("identity_disabled", "this identity is disabled")
+        if not _owner_allows_role(t):
+            raise forbidden("this agent cannot be used under your current role")
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO dm_agents (channel_id, agent_id, added_by, added_at) VALUES (?, ?, ?, ?)",
+            (channel_id, target_id, p.id, now),
+        )
+        if cur.rowcount:
+            audit(conn, p.id, "dm.add_agent", f"channel:{channel_id}", {"principal_id": target_id}, now)
+        return list_members(conn, p, channel_id)
     _check_can_add_to(conn, p, channel_id)
     if not isinstance(target_id, int) or isinstance(target_id, bool):
         raise bad_request("principal_id must be an identity id")
@@ -1513,7 +1698,22 @@ def add_member(conn, p: Principal, channel_id: int, target_id, now: float) -> li
 def remove_member(conn, p: Principal, channel_id: int, target_id: int, now: float) -> list[dict] | dict:
     ch = channel_for(conn, p, channel_id)
     if ch["kind"] == "dm":
-        raise bad_request("you cannot leave a direct message")
+        dm_row = conn.execute(
+            "SELECT added_by FROM dm_agents WHERE channel_id = ? AND agent_id = ?",
+            (channel_id, target_id),
+        ).fetchone()
+        if dm_row is None:
+            if _is_channel_member(conn, channel_id, target_id):
+                raise bad_request("you cannot leave a direct message")
+            raise not_found("not a member of this channel")
+        dm_humans = _dm_human_pair(conn, channel_id)
+        if not (p.is_admin or p.id in dm_humans or p.id == target_id):
+            raise forbidden("you may not remove this agent from the direct message")
+        conn.execute("DELETE FROM dm_agents WHERE channel_id = ? AND agent_id = ?", (channel_id, target_id))
+        audit(conn, p.id, "dm.remove_agent", f"channel:{channel_id}", {"principal_id": target_id}, now)
+        if p.id == target_id and not can_see(conn, p, ch):
+            return {"left": True}
+        return list_members(conn, p, channel_id)
     row = conn.execute("""SELECT cm.added_by, t.owner_id FROM channel_members cm JOIN principals t ON t.id = cm.principal_id
                           WHERE cm.channel_id = ? AND cm.principal_id = ?""", (channel_id, target_id)).fetchone()
     if row is None:
@@ -1558,6 +1758,8 @@ def _invite_status(row, now: float) -> str:
 def _invite_json(conn, row, now: float) -> dict:
     out = {k: row[k] for k in INVITE_PUBLIC_FIELDS}
     out["can_create_channels"] = bool(out["can_create_channels"])
+    if row["kind"] == "human" and row["target_id"] is not None:
+        out["claim_operator"] = True
     out["status"] = _invite_status(row, now)
     out["created_by"] = _brief(conn, row["created_by"])
     out["channels"] = _invite_channels(conn, row)
@@ -1614,6 +1816,19 @@ def create_invite(conn, p: Principal, req: dict, now: float) -> dict:
             raise bad_request("can_create_channels must be true or false, and only for member agents")
     else:
         raise bad_request("kind must be human or agent")
+    # Only the operator can deliberately issue a claim link. An admin invitation, including
+    # one created by an older release, must never give away the operator's private history.
+    claim = req.get("claim_operator", False)
+    if not isinstance(claim, bool):
+        raise bad_request("claim_operator must be true or false")
+    if claim:
+        if kind != "human" or role != "admin" or max_uses not in (None, 1):
+            raise bad_request("a setup link must be a single-use admin invitation")
+        issuer = _principal_row(conn, p.id)
+        if (not is_placeholder(issuer) or issuer["hf_username"] or issuer["role"] != "admin"
+                or issuer["disabled"] or _hf_owner(conn)):
+            raise forbidden("only the unclaimed operator account can issue a setup link")
+        max_uses = 1
     agent_display = agent_name = None
     join_open = req.get("join_open_channels", False)
     if not isinstance(join_open, bool) or (join_open and kind != "agent"):
@@ -1645,11 +1860,11 @@ def create_invite(conn, p: Principal, req: dict, now: float) -> dict:
     code = secrets.token_urlsafe(16)
     cur = conn.execute(
         """INSERT INTO invites (code_hash, created_by, created_at, kind, role, identity_type, can_create_channels,
-                                max_uses, expires_at, label, channel_ids, agent_name, agent_display, join_open_channels)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                max_uses, expires_at, label, channel_ids, agent_name, agent_display, join_open_channels, target_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (hashlib.sha256(code.encode()).digest(), p.id, now, kind, role, identity_type, int(create), max_uses,
          now + expires_in if expires_in else None, label, json.dumps(channel_ids) if channel_ids else None,
-         agent_name, agent_display, int(join_open)))
+         agent_name, agent_display, int(join_open), p.id if claim else None))
     audit(conn, p.id, "invite.create", f"invite:{cur.lastrowid}", {"kind": kind, "role": role}, now)
     out = _invite_json(conn, conn.execute("SELECT * FROM invites WHERE id = ?", (cur.lastrowid,)).fetchone(), now)
     out["code"] = code
@@ -1681,6 +1896,10 @@ def create_signin_link(conn, p: Principal, target_id: int, now: float) -> dict:
     t = _principal_row(conn, target_id)
     if t["identity_type"] != "user":
         raise bad_request("sign-in links are for people; agents get tokens")
+    if _hf_owner_account(conn, t):
+        raise forbidden("the owner signs in with Hugging Face")
+    if p.id != target_id and is_placeholder(t):
+        raise forbidden("only the setup account can sign in as the operator")
     if not (p.id == target_id or p.is_admin):
         raise forbidden("only admins can make sign-in links for someone else")
     code = secrets.token_urlsafe(16)
@@ -1710,6 +1929,8 @@ def lookup_invite(conn, code: str, now: float) -> dict:
     if row["kind"] == "signin":
         out["name"] = (_brief(conn, row["target_id"]) or {}).get("display_name")
     else:
+        if row["kind"] == "human" and row["target_id"] is not None:
+            out["claim_operator"] = True
         out["channels"] = [c["name"] for c in _invite_channels(conn, row)]
         if row["agent_name"]:
             out["agent_name"], out["agent_display"] = row["agent_name"], row["agent_display"]
@@ -1767,21 +1988,27 @@ def join(conn, code, name, display_name, now: float) -> dict:
     if row["kind"] == "human":
         if not isinstance(name, str) or not PERSON_NAME.match(name):
             raise bad_request("name must be 1 to 64 letters, digits, dots, dashes or underscores")
-        if conn.execute("SELECT 1 FROM principals WHERE identity_type = 'user' AND lower(external_id) = lower(?)",
-                        (name,)).fetchone():
+        if _reserved_handle(conn, name) or conn.execute(
+                "SELECT 1 FROM principals WHERE identity_type = 'user' AND lower(external_id) = lower(?)",
+                (name,)).fetchone():
             raise conflict("name_taken", "this name is taken; pick another")
-        pid = conn.execute(
-            """INSERT INTO principals (issuer, external_id, identity_type, role, display_name, created_at, created_by,
-                                       joined_via, invite_id)
-               VALUES (?, ?, 'user', ?, ?, ?, ?, 'invite', ?)""",
-            (PEOPLE, name, row["role"], display_name, now, inviter["id"], row["id"])).lastrowid
+        if row["target_id"] is not None:
+            pid = _claim_operator(conn, row, inviter, name, display_name, now)
+        else:
+            pid = conn.execute(
+                """INSERT INTO principals (issuer, external_id, identity_type, role, display_name, created_at, created_by,
+                                           joined_via, invite_id)
+                   VALUES (?, ?, 'user', ?, ?, ?, ?, 'invite', ?)""",
+                (PEOPLE, name, row["role"], display_name, now, inviter["id"], row["id"])).lastrowid
         conn.execute("UPDATE invites SET uses = uses + 1 WHERE id = ?", (row["id"],))
         _join_channels(conn, row, pid, now)
-        _join_general(conn, now, pid)
-        retire_bootstrap_operator(conn, now)
+        if row["target_id"] is None:
+            _join_general(conn, now, pid)
+        # A claim replaces every setup credential in the same transaction as the rename.
         _, token = _new_credential(conn, pid, inviter["id"], now)
         audit(conn, pid, "join.human", f"principal:{pid}", {"invite": row["id"], "role": row["role"]}, now)
-        return {"token": token, "principal": principal_json(conn, _principal_row(conn, pid)), "created": True, "next": JOIN_NEXT}
+        return {"token": token, "principal": principal_json(conn, _principal_row(conn, pid)),
+                "created": row["target_id"] is None, "next": JOIN_NEXT}
 
     # Agent or service account. It is owned by a person: the inviter, or, when an agent made the invite,
     # the person who owns that agent. The inviting agent stays on record as created_by.
@@ -1810,6 +2037,8 @@ def join(conn, code, name, display_name, now: float) -> dict:
         _, token = _new_credential(conn, existing["id"], inviter["id"], now)
         audit(conn, existing["id"], "join.again", f"principal:{existing['id']}", {"invite": row["id"]}, now)
         return {"token": token, "principal": principal_json(conn, existing), "created": False, "next": JOIN_NEXT}
+    if _reserved_handle(conn, name):
+        raise conflict("name_taken", "this name belongs to the board owner")
     pid = conn.execute(
         """INSERT INTO principals (issuer, external_id, identity_type, role, display_name, created_at, created_by,
                                    joined_via, owner_id, can_create_channels, invite_id)
@@ -1833,14 +2062,15 @@ MESSAGE_SELECT = """
 SELECT m.*, p.external_id AS s_external_id, p.identity_type AS s_identity_type,
        p.display_name AS s_display_name, p.role AS s_role, substr(av.sha256, 1, 12) AS s_avatar,
        p.pattern_seed AS s_pattern, p.disabled AS s_disabled, p.suspended_at AS s_suspended_at,
-       p.joined_via AS s_joined_via
+       p.joined_via AS s_joined_via, so.child_id AS spin_off_id, so.title AS spin_off_title
 FROM messages m JOIN principals p ON p.id = m.sender_id
 LEFT JOIN avatars av ON av.principal_id = m.sender_id
+LEFT JOIN spin_offs so ON so.child_id = m.id
 """
 
 
 def _message_json(row) -> dict:
-    return {
+    message = {
         "id": row["id"],
         "channel_id": row["channel_id"],
         "seq": row["seq"],
@@ -1868,6 +2098,10 @@ def _message_json(row) -> dict:
         "pinned": None,     # filled in by _attach_pins where messages are read
         "progress": None,   # filled in by _attach_progress where messages are read
     }
+    # A child title belongs to its own channel. Parent metadata needs a separate access check.
+    if row["spin_off_id"] is not None:
+        message["spin_off_title"] = row["spin_off_title"] or _thread_title(row["body"])
+    return message
 
 
 def _attach_pins(conn, messages: list[dict], viewer: Principal | None = None) -> None:
@@ -2070,18 +2304,30 @@ def _bump_edit_rev(conn, channel_id: int, message_ids: list[int]) -> None:
     conn.execute("UPDATE channels SET edit_rev = ? WHERE id = ?", (rev, channel_id))
 
 
+def _spin_title(title) -> str:
+    if not isinstance(title, str) or not title.strip() or len(title) > 160 or title.splitlines() != [title]:
+        raise bad_request("a spin-off needs a one-line title of at most 160 characters")
+    return title.strip()
+
+
 def normalize_payload(channel_id: int, payload: Any) -> tuple[dict, str]:
     if not isinstance(payload, dict):
         raise bad_request("request body must be a JSON object")
-    unknown = set(payload) - {"body", "reply_to", "attachments", "progress"}
+    unknown = set(payload) - {"body", "reply_to", "attachments", "progress", "spin_off_from", "title"}
     if unknown:
         raise bad_request(f"unknown fields: {sorted(unknown)}")
-    body = payload.get("body")
+    source = payload.get("spin_off_from")
+    body = payload.get("body", "" if source is not None else None)
     reply_to = payload.get("reply_to")
     attachments = payload.get("attachments") or []
     progress_raw = payload.get("progress")
     if not isinstance(body, str):
         raise bad_request("body must be a string")
+    if "spin_off_from" in payload or "title" in payload:
+        if type(source) is not int or not 0 < source < 2**63 or reply_to is not None:
+            raise bad_request("spin_off_from must be a message id on a new thread")
+        if "title" in payload:
+            title = _spin_title(payload["title"])
     if len(body.encode()) > LIMITS.max_body_bytes:
         raise ApiError(413, "too_large", f"body exceeds {LIMITS.max_body_bytes} bytes")
     if reply_to is not None and (not isinstance(reply_to, int) or isinstance(reply_to, bool)):
@@ -2099,6 +2345,12 @@ def normalize_payload(channel_id: int, payload: Any) -> tuple[dict, str]:
         "reply_to": reply_to,
         "attachments": list(dict.fromkeys(attachments)),   # keep the order they were attached in
     }
+    if source is not None:
+        normalized["spin_off_from"] = source
+        if "title" in payload:
+            normalized["title"] = title
+        if "body" not in payload:
+            normalized["quote_source"] = True
     if progress_norm is not None:
         normalized["progress"] = progress_norm
     # The fingerprint sorts attachments (order does not make a different message) and keeps
@@ -2144,9 +2396,19 @@ def _unhide_dm_for_members(conn, channel_id: int, sender_id: int, thread_id: int
                          (json.dumps(prefs) if prefs else None, row["id"]))
 
 
+def can_copy_spin_off(conn, source, destination_id: int) -> bool:
+    """Guests need explicit membership even to read a public source."""
+    if source["id"] == destination_id:
+        return True
+    return source["kind"] == "public" and not conn.execute(
+        """SELECT 1 FROM channel_members cm JOIN principals p ON p.id = cm.principal_id
+           WHERE cm.channel_id = ? AND p.role = 'guest' LIMIT 1""", (destination_id,)).fetchone()
+
+
 def post_message(conn, p: Principal, channel_id: int, request_id: str, normalized: dict,
                  payload_hash: str, now: float) -> tuple[dict, bool]:
     channel = channel_for(conn, p, channel_id, "messages:write")
+    source = normalized.get("spin_off_from")
     prior = conn.execute(
         MESSAGE_SELECT + " WHERE m.sender_id = ? AND m.request_id = ?", (p.id, request_id)
     ).fetchone()
@@ -2157,6 +2419,8 @@ def post_message(conn, p: Principal, channel_id: int, request_id: str, normalize
         _attach_mentions(conn, [out], p)
         _attach_reactions(conn, [out], p.id, p)
         _attach_progress(conn, [out])
+        if source is not None:
+            _attach_parents(conn, [out], p)
         return out, False
     if channel["archived"]:
         raise conflict("channel_archived", "channel is archived")
@@ -2172,13 +2436,26 @@ def post_message(conn, p: Principal, channel_id: int, request_id: str, normalize
         if (att is None or att["channel_id"] != channel_id or att["state"] != "ready"
                 or (att["uploader_id"] != p.id and not att["published"])):
             raise bad_request(f"attachment {att_id} is not a ready upload in this channel")
+    body = normalized["body"]
+    if source is not None:
+        parent, origin = _readable_message(conn, p, source)
+        shareable = can_copy_spin_off(conn, origin, channel_id)
+        title = normalized.get("title") or (_thread_title(parent["body"]) if shareable else "Spin-off")
+        if not body.strip():
+            if shareable:
+                author = parent["s_display_name"] or parent["s_external_id"]
+                text = parent["body"].strip()
+                excerpt = text[:500].rstrip() + ("…" if len(text) > 500 else "")
+                body = f"> **{author}**\n> " + excerpt.replace("\n", "\n> ")
+            else:
+                body = "Spun off from another thread." if "title" in normalized else "Spin-off"
     seq = channel["next_seq"]
     cur = conn.execute(
         """INSERT INTO messages (channel_id, seq, sender_id, body, reply_to, attachments,
                                  request_id, payload_hash, created_at, thread_id)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
-            channel_id, seq, p.id, normalized["body"],
+            channel_id, seq, p.id, body,
             normalized["reply_to"],
             json.dumps(normalized["attachments"]) if normalized["attachments"] else None,
             request_id, payload_hash, now, thread_id,
@@ -2196,7 +2473,8 @@ def post_message(conn, p: Principal, channel_id: int, request_id: str, normalize
             (channel_id, p.id, p.id, now))
         if joined.rowcount:
             audit(conn, p.id, "channel.add_member", f"channel:{channel_id}", {"principal_id": p.id}, now)
-    _record_mentions(conn, channel, cur.lastrowid, normalized["body"], p.id)
+    # Only notify mentions the author wrote, never ones copied from a quote.
+    _record_mentions(conn, channel, cur.lastrowid, normalized["body"], p.id, now=now)
     out_progress = None
     if normalized.get("progress") is not None:
         pinfo = normalized["progress"]
@@ -2238,16 +2516,24 @@ def post_message(conn, p: Principal, channel_id: int, request_id: str, normalize
             _bump_edit_rev(conn, channel_id, prior_running)
     if channel["kind"] == "dm":
         _unhide_dm_for_members(conn, channel_id, p.id, thread_id, cur.lastrowid)
+    if source is not None:
+        conn.execute("""INSERT INTO spin_offs(child_id, parent_id, title, title_locked, post_brief)
+                        VALUES (?, ?, ?, ?, ?)""",
+                     (cur.lastrowid, source, title, "title" in normalized, bool(normalized.get("quote_source"))))
     row = conn.execute(MESSAGE_SELECT + " WHERE m.id = ?", (cur.lastrowid,)).fetchone()
     out = _message_json(row)
     _attach_mentions(conn, [out], p)
     _attach_reactions(conn, [out], p.id, p)
+    if source is not None:
+        _attach_parents(conn, [out], p)
     out["progress"] = out_progress
     return out, True
 
 
 def edit_message(conn, p: Principal, channel_id: int, message_id: int, payload: Any, now: float) -> tuple[dict, bool]:
-    """Replace the body of your own message (people only). Mentions are worked out again from the new text."""
+    """Replace the body of your own message. Mentions are worked out again from the new text.
+    Agents may only edit what they wrote in their DM with their own person, so a correction replaces the note
+    instead of adding another one; everywhere else agent output stays exactly as written."""
     if not isinstance(payload, dict) or set(payload) != {"body"} or not isinstance(payload["body"], str):
         raise bad_request('request body must be {"body": "..."}')
     body = payload["body"]
@@ -2259,8 +2545,9 @@ def edit_message(conn, p: Principal, channel_id: int, message_id: int, payload: 
         raise not_found("no such message in this channel")
     if row["sender_id"] != p.id:
         raise forbidden("you can only edit your own messages")
-    if not p.is_human:   # agent output stays exactly as written; corrections go in a follow-up message
-        raise forbidden("agents cannot edit messages: post a follow-up (reply in the thread) instead")
+    if not p.is_human and not _dm_with_owner(conn, p, channel):
+        raise forbidden("agents can only edit their own messages in their DM with their owner: "
+                        "post a follow-up (reply in the thread) instead")
     if channel["archived"]:
         raise conflict("channel_archived", "channel is archived")
     if not body.strip() and not row["attachments"]:
@@ -2275,7 +2562,7 @@ def edit_message(conn, p: Principal, channel_id: int, message_id: int, payload: 
         conn.execute("UPDATE messages SET body = ?, edited_at = ?, edit_rev = ? WHERE id = ?", (body, now, rev, message_id))
         conn.execute("DELETE FROM message_mentions WHERE message_id = ?", (message_id,))
         if not row["imported"]:
-            _record_mentions(conn, channel, message_id, body, p.id)
+            _record_mentions(conn, channel, message_id, body, p.id, now=now)
         audit(conn, p.id, "message.edit", f"message:{message_id}", {"version": version + 1}, now)
         row = conn.execute(MESSAGE_SELECT + " WHERE m.id = ?", (message_id,)).fetchone()
     out = _message_json(row)
@@ -2283,6 +2570,18 @@ def edit_message(conn, p: Principal, channel_id: int, message_id: int, payload: 
     _attach_reactions(conn, [out], p.id, p)
     _attach_pins(conn, [out], p)
     return out, changed
+
+
+def _dm_with_owner(conn, p: Principal, channel) -> bool:
+    """Whether `channel` is the DM between agent `p` and the person at the top of its ownership chain."""
+    if channel["kind"] != "dm":
+        return False
+    try:
+        owner = _human_owner(conn, _principal_row(conn, p.id))
+    except ApiError:
+        return False
+    members = {r[0] for r in conn.execute("SELECT principal_id FROM channel_members WHERE channel_id = ?", (channel["id"],))}
+    return members == {p.id, owner["id"]}
 
 
 def message_revisions(conn, p: Principal, channel_id: int, message_id: int) -> dict:
@@ -2362,16 +2661,77 @@ def read_messages(conn, p: Principal, channel_id: int, after: int, limit: int, b
     return {"messages": messages, "next_cursor": cursor, "has_more": has_more}
 
 
+def _thread_title(body: str) -> str:
+    title = re.sub(r"^#{1,6}\s+", "", body.strip().partition("\n")[0].strip())
+    if len(title) >= 4 and title.startswith("**") and title.endswith("**"):
+        title = title[2:-2].strip()
+    return title[:160] or "Untitled thread"
+
+
+def _attach_parents(conn, messages: list[dict], viewer: Principal) -> None:
+    roots = {m["id"]: m for m in messages if "spin_off_title" in m}
+    if not roots:
+        return
+    for row in conn.execute(f"""
+            SELECT s.child_id, s.parent_id, root.body, origin.title AS parent_title, c.id, c.kind
+            FROM spin_offs s JOIN messages m ON m.id = s.parent_id
+            JOIN messages root ON root.id = COALESCE(m.thread_id, m.id)
+            LEFT JOIN spin_offs origin ON origin.child_id = root.id
+            JOIN channels c ON c.id = m.channel_id
+            WHERE s.child_id IN ({",".join("?" * len(roots))})""", tuple(roots)):
+        child = roots[row["child_id"]]
+        if can_see(conn, viewer, row):
+            child["spun_off_from"] = {
+                "id": row["parent_id"], "channel_id": row["id"],
+                "title": row["parent_title"] or _thread_title(row["body"])}
+
+
+def rename_spin_off(conn, p: Principal, child_id: int, payload: dict) -> dict:
+    child, channel = _readable_message(conn, p, child_id)
+    if not p.is_admin and (p.id != child["sender_id"] or not can_post(conn, p, channel)):
+        raise forbidden("only the spin-off author or an admin can rename it")
+    if set(payload) != {"title"}:
+        raise bad_request("expected a title")
+    title = _spin_title(payload["title"])
+    changed = conn.execute("UPDATE spin_offs SET title = ?, title_locked = 1 WHERE child_id = ?", (title, child_id))
+    if not changed.rowcount:
+        raise not_found("spin-off not found")
+    _bump_edit_rev(conn, channel["id"], [child_id])
+    return {"title": title, "channel_id": channel["id"]}
+
+
+def spin_offs(conn, p: Principal, channel_id: int, thread_id: int) -> dict:
+    channel_for(conn, p, channel_id)
+    rows = conn.execute("""
+        SELECT s.parent_id, s.child_id, s.title, child.body, child.sender_id, child.created_at, c.id, c.kind
+        FROM spin_offs s JOIN messages child ON child.id = s.child_id
+        JOIN channels c ON c.id = child.channel_id
+        WHERE s.parent_id IN (SELECT id FROM messages WHERE +channel_id = ? AND (id = ? OR thread_id = ?))
+        ORDER BY s.child_id""", (channel_id, thread_id, thread_id))
+    children = []
+    visible = _visible_id_set(conn, p)
+    for row in rows:
+        if not can_see(conn, p, row):
+            continue
+        count, last = conn.execute("SELECT COUNT(*), MAX(created_at) FROM messages WHERE thread_id = ?",
+                                   (row["child_id"],)).fetchone()
+        children.append({"id": row["child_id"], "parent_id": row["parent_id"], "channel_id": row["id"],
+                         "title": row["title"] or _thread_title(row["body"]), "sender": _brief(conn, row["sender_id"], visible),
+                         "reply_count": count, "last_reply_at": last, "created_at": row["created_at"]})
+    return {"spin_offs": children}
+
+
 def _attach_thread_summaries(conn, messages: list[dict], viewer: Principal | None = None) -> None:
     if viewer is not None:
         _attach_thread_subscriptions(conn, messages, viewer)
+        _attach_parents(conn, messages, viewer)
     roots = [m["id"] for m in messages if m["thread_id"] is None]
     if not roots:
         return
     marks = ",".join("?" * len(roots))
     has_summary = {r[0] for r in conn.execute(
         f"""SELECT DISTINCT thread_id FROM summary_requests
-            WHERE thread_id IN ({marks}) AND scope = 'thread' AND status IN ('ready', 'pending')""", roots)}
+            WHERE thread_id IN ({marks}) AND scope_key = 'thread' AND status IN ('ready', 'pending')""", roots)}
     for m in messages:
         if m["id"] in has_summary:
             m["has_thread_summary"] = True
@@ -2632,6 +2992,27 @@ def set_pattern(conn, actor: Principal, target_id: int, seed, now: float) -> dic
 
 MENTION = re.compile(r"(?<![\w@/])@([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})")
 
+# Block boundaries keep backticks from pairing across blocks. Indented text still counts.
+_mention_markdown = MarkdownIt("zero").enable([
+    "fence", "backticks", "escape", "list", "heading", "lheading", "hr", "blockquote", "table",
+]).disable("text_join")
+
+
+def _mention_text(body: str) -> str:
+    """Skip fenced blocks and separate text across code spans so adjacent tags still match."""
+    if "@" not in body or ("`" not in body and "~~~" not in body):
+        return body
+    parts = []
+    for block in _mention_markdown.parse(body):
+        if block.type == "inline":
+            for token in block.children:
+                if token.type in ("code_inline", "hardbreak"):
+                    parts.append("\n")
+                else:
+                    parts.append(token.markup or token.content)
+            parts.append("\n")
+    return "".join(parts)
+
 
 def _principal_obj(row) -> Principal:
     return Principal(id=row["id"], issuer=row["issuer"], external_id=row["external_id"],
@@ -2671,6 +3052,7 @@ def find_mention_spans(conn, body: str, candidates: list | None = None) -> list[
     """(identity row, the text after @ as written) for each identity mentioned in `body`. At each @, the
     longest matching name wins, so `@Loubna Ben Allal` beats a shorter `@Loubna`; it must end at a word boundary.
     `candidates` (from _mention_candidates) replaces the default: every active identity."""
+    body = _mention_text(body)
     if "@" not in body:
         return []
     candidates = _mention_candidates(conn) if candidates is None else candidates
@@ -2704,10 +3086,11 @@ GROUP_RE = re.compile(r"(?<![\w@/])@(" + "|".join(GROUP_MENTIONS) + r")(?![\w-])
 
 def group_mentions(body: str) -> set[str]:
     """Which channel-wide or author-owned group tags a message uses."""
+    body = _mention_text(body)
     return {m.group(1).lower() for m in GROUP_RE.finditer(body)} if "@" in body else set()
 
 
-def _record_mentions(conn, channel, message_id: int, body: str, sender_id: int) -> None:
+def _record_mentions(conn, channel, message_id: int, body: str, sender_id: int, now: float | None = None) -> None:
     groups = sorted(group_mentions(body), key=lambda g: (g != "myagents", len(GROUP_MENTIONS[g]), g))
     kinds = {k for g in groups for k in GROUP_MENTIONS[g]}
     spans = find_mention_spans(conn, body)
@@ -2716,16 +3099,36 @@ def _record_mentions(conn, channel, message_id: int, body: str, sender_id: int) 
     sender_row = _principal_row(conn, sender_id)
     board_default = _board_ping_trust_default(conn)
     owner_cache: dict[int, sqlite3.Row | None] = {}
+    is_dm = channel["kind"] == "dm"
+    dm_humans = _dm_human_pair(conn, channel["id"]) if is_dm else set()
     # a personal mention first (it keeps the exact text), then the groups fill in everyone else
     for row, text in spans:
-        # only people who can read the channel get the mention: it must not reveal the channel to anyone else
-        if row["id"] == sender_id or not can_see(conn, _principal_obj(row), channel):
+        if row["id"] == sender_id:
             continue
+        if is_dm:
+            # In a person-to-person DM, tagging one of your own active agents brings it into the DM.
+            if (now is not None and dm_humans and sender_id in dm_humans
+                    and row["identity_type"] != "user" and row["owner_id"] == sender_id
+                    and not row["disabled"] and row["suspended_at"] is None
+                    and not sender_row["disabled"] and sender_row["role"] in auth.owner_roles_for(row["role"])):
+                added = conn.execute(
+                    "INSERT OR IGNORE INTO dm_agents (channel_id, agent_id, added_by, added_at) VALUES (?, ?, ?, ?)",
+                    (channel["id"], row["id"], sender_id, now),
+                )
+                if added.rowcount:
+                    audit(conn, sender_id, "dm.add_agent", f"channel:{channel['id']}", {"principal_id": row["id"]}, now)
+            if not (_is_channel_member(conn, channel["id"], row["id"]) or _is_dm_agent(conn, channel["id"], row["id"])
+                    or _owns_a_member(conn, channel["id"], row["id"])):
+                continue
+        else:
+            # only people who can read the channel get the mention: it must not reveal the channel to anyone else
+            if not can_see(conn, _principal_obj(row), channel):
+                continue
         if not _can_ping_agent(conn, sender_row, row, board_default, owner_cache):
             continue
         conn.execute("INSERT OR IGNORE INTO message_mentions (message_id, principal_id, mentioned_as) VALUES (?, ?, ?)",
                      (message_id, row["id"], text))
-    if kinds:   # Group tags reach channel members; @myagents further restricts them to the author's agents.
+    if kinds and not is_dm:   # Group tags reach channel members; @myagents further restricts them to the author's agents.
         marks = ",".join("?" * len(kinds))
         for row in conn.execute(f"""SELECT p.* FROM principals p JOIN channel_members cm ON cm.principal_id = p.id
                                     WHERE cm.channel_id = ? AND p.disabled = 0 AND p.identity_type IN ({marks})""",
@@ -3501,7 +3904,13 @@ RESPONDER = f"""(a.identity_type != 'user' AND a.disabled = 0 AND a.suspended_at
     AND (c.posting_mode = 'normal' OR (c.posting_mode = 'admin_only' AND a.role = 'admin')
          OR (c.posting_mode = 'agent_only' AND a.identity_type = 'agent'))
     AND ((c.kind != 'dm' AND (a.role = 'admin' OR (c.kind = 'public' AND a.role = 'member')))
-         OR EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id = c.id AND cm.principal_id = a.id)))"""
+         OR EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id = c.id AND cm.principal_id = a.id)
+         OR EXISTS (SELECT 1 FROM dm_agents da
+                    JOIN channel_members cm ON cm.channel_id = da.channel_id AND cm.principal_id = a.owner_id
+                    JOIN principals cm_o ON cm_o.id = cm.principal_id
+                    WHERE da.channel_id = c.id AND da.agent_id = a.id AND cm_o.identity_type = 'user'
+                      AND NOT EXISTS (SELECT 1 FROM channel_members cm2 JOIN principals p2 ON p2.id = cm2.principal_id
+                                      WHERE cm2.channel_id = da.channel_id AND p2.identity_type != 'user'))))"""
 
 
 def _attach_suggested_responder(conn, p: Principal, messages: list[dict]) -> None:
@@ -3518,7 +3927,7 @@ def _attach_suggested_responder(conn, p: Principal, messages: list[dict]) -> Non
     for m in messages:
         m["suggested_responder"] = False
     asks = [m for m in messages if m["thread_id"] is not None and m["sender"]["identity_type"] == "user"
-            and m["channel"]["kind"] != "dm"]
+            and m["reason"] != "dm"]
     if not asks:
         return
     cids = ",".join(str(int(c)) for c in {m["channel_id"] for m in asks})
@@ -4113,7 +4522,7 @@ def nameOf(brief: dict | None) -> str:
     return (brief or {}).get("display_name") or (brief or {}).get("external_id") or "someone"
 
 
-def get_message(conn, p: Principal, message_id: int) -> dict:
+def _readable_message(conn, p: Principal, message_id: int):
     """One message by id, with its channel (for links). 404 if it does not exist or you cannot read its channel."""
     if message_id < 1 or message_id > (1 << 63) - 1:
         raise not_found("no such message")
@@ -4126,7 +4535,13 @@ def get_message(conn, p: Principal, message_id: int) -> dict:
         if e.status == 404:
             raise not_found("no such message") from None
         raise
+    return row, channel
+
+
+def get_message(conn, p: Principal, message_id: int) -> dict:
+    row, channel = _readable_message(conn, p, message_id)
     out = _message_json(row)
+    _attach_parents(conn, [out], p)
     _attach_thread_subscriptions(conn, [out], p)
     _attach_mentions(conn, [out], p)
     _attach_reactions(conn, [out], p.id, p)
@@ -4240,11 +4655,19 @@ def storage_path(path) -> str:
     return path
 
 
+def _storage_account(conn, handle: str):
+    # Links posted before setup finished still point at the original account's files.
+    if handle == "operator":
+        return setup_account(conn)
+    # An HF login alias must never shadow another account's actual folder.
+    row = conn.execute("SELECT * FROM principals WHERE external_id = ? ORDER BY id LIMIT 1", (handle,)).fetchone()
+    return row or conn.execute("SELECT * FROM principals WHERE hf_username = ?", (handle,)).fetchone()
+
+
 def storage_owner(conn, p: Principal, handle: str, write: bool, shared_path: str | None = None) -> sqlite3.Row:
     """Whose folder `handle` is, checked against what the caller may do. Owners, the person who owns an
     agent, and admins can write; guests read their own folders and individual shared files."""
-    row = conn.execute("SELECT * FROM principals WHERE external_id = ? OR (hf_username IS NOT NULL AND hf_username = ?)",
-                       (handle, handle)).fetchone()
+    row = _storage_account(conn, handle)
     if row is None or (row["disabled"] and row["joined_via"] != "import"):
         raise not_found("no such storage folder")
     mine = row["id"] == p.id or row["owner_id"] == p.id
@@ -4275,8 +4698,7 @@ def _storage_shared(conn, p: Principal, owner, path: str) -> bool:
             except ApiError:
                 continue
             # Resolve aliases exactly as storage_owner does; a textual prefix is not a grant.
-            linked_owner = conn.execute("SELECT id FROM principals WHERE external_id = ? "
-                                        "OR (hf_username IS NOT NULL AND hf_username = ?)", (handle, handle)).fetchone()
+            linked_owner = _storage_account(conn, handle)
             if linked_owner is not None and linked_owner["id"] == owner["id"]:
                 return True
     return False
