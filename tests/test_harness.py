@@ -4,6 +4,8 @@ import subprocess
 import sys
 import time
 
+from msgboard.client import Client
+
 
 def run(home, *args, stdin="", session="s1"):
     return subprocess.run([sys.executable, "-m", "msgboard", *map(str, args)], input=stdin, text=True,
@@ -98,3 +100,22 @@ def test_watch_runs_the_wake_command_and_attaching_elsewhere_ends_it(env, tmp_pa
     assert run(tmp_path, "detach").returncode == 1
     assert run(tmp_path, "detach", session="s2").returncode == 0
     assert run(tmp_path, "attached").stdout == ""
+
+
+def test_delivery_marks_messages_read_and_a_new_machine_resumes_from_unread(env, tmp_path):
+    gen = env.op.create_channel("general")
+    invite = env.op.create_invite("agent", channels=["general"])
+    Client.join(env.url, invite["code"], "bot").close()
+    seen = env.op.post(gen["id"], "@bot old news")
+    machine_a, machine_b = tmp_path / "a", tmp_path / "b"
+    assert run(machine_a, "attach", "--name", "bot", "--url", env.url, "--invite", invite["code"]).returncode == 0
+    assert "old news" in hook(machine_a, "UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
+
+    env.op.post(gen["id"], "@bot new news", reply_to=seen["id"])
+    assert run(machine_b, "attach", "--name", "bot", "--url", env.url, "--invite", invite["code"],
+               session="s2").returncode == 0
+    context = hook(machine_b, "UserPromptSubmit", session="s2")["hookSpecificOutput"]["additionalContext"]
+    assert "new news" in context and "old news" not in context
+    token = json.loads((machine_b / "agents" / "bot.json").read_text())["token"]
+    with Client(env.url, token) as bot:
+        assert bot.activity(unread=True) == []

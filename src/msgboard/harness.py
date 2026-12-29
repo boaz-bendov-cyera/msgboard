@@ -107,11 +107,27 @@ def _set_cursor(name: str, value: int) -> None:
 
 
 def take(name: str, page: dict) -> list[dict]:
-    """The page's messages not yet delivered; marks them delivered."""
+    """The page's unread messages not yet delivered here; marks them delivered."""
     with _locked(name):
         before = _cursor(name)
         _set_cursor(name, max(before, page["next_cursor"] or 0))
-    return [m for m in page["messages"] if m["id"] > before]
+    return [m for m in page["messages"] if m["id"] > before and m.get("unread", True)]
+
+
+def mark_read(client, news: list[dict]) -> None:
+    """Record delivered messages as read on the board, so other machines and the web UI agree. Best effort."""
+    marks = {}
+    for m in news:
+        key = (m["channel_id"], m["thread_id"] if m.get("thread_id") and m["thread_id"] != m["id"] else None)
+        marks[key] = max(marks.get(key, 0), m["seq"])
+    try:
+        for (channel_id, thread_id), seq in marks.items():
+            if thread_id:
+                client.mark_thread_read(channel_id, thread_id, seq)
+            else:
+                client.mark_read(channel_id, seq)
+    except _board_errors() as exc:
+        print(f"msgboard: could not mark messages read: {exc}", file=sys.stderr)
 
 
 def give_back(name: str, before: int) -> None:
@@ -258,8 +274,10 @@ def cmd_attach(args) -> int:
                "wake": args.wake if args.wake is not None else WAKE.get(harness)}
     with client:
         client.set_runtime(harness, host=socket.gethostname())
-        if not _file(name, "cursor").exists():
-            _set_cursor(name, client.activity_page(limit=1)["next_cursor"] or 0)
+        if not _file(name, "cursor").exists():  # first attach here: resume from the oldest unread message
+            unread = client.activity(limit=200, unread=True)
+            _set_cursor(name, min(m["id"] for m in unread) - 1 if unread
+                        else client.activity_page(limit=1)["next_cursor"] or 0)
     _write_private(_file(name, "json"), binding)
     ensure_watcher(name, binding)
     print(f"attached @{name} on {url} to {harness or 'session'} {session_id}")
@@ -355,14 +373,15 @@ def _inject(name: str, binding: dict, payload: dict) -> int:
         ensure_watcher(name, binding)
     with client_for(binding, timeout=5, max_retries=0) as client:
         news = take(name, client.activity_page(_cursor(name), channels=binding["channels"]))
-    parts = ([intro(name, binding)] if event == "SessionStart" else []) + ([render(name, news)] if news else [])
-    if not parts:
-        return 0
-    text = "\n\n".join(parts)
-    if event == "Stop":
-        json.dump({"decision": "block", "reason": text}, sys.stdout)
-    else:
-        json.dump({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}, sys.stdout)
+        parts = ([intro(name, binding)] if event == "SessionStart" else []) + ([render(name, news)] if news else [])
+        if not parts:
+            return 0
+        text = "\n\n".join(parts)
+        if event == "Stop":
+            json.dump({"decision": "block", "reason": text}, sys.stdout)
+        else:
+            json.dump({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}, sys.stdout)
+        mark_read(client, news)
     return 0
 
 
@@ -372,7 +391,9 @@ def _rewake(name: str, binding: dict) -> int:
     _claim(name, "waiter")
     with client_for(binding, max_retries=0) as client:
         news = wait_for_news(name, client, binding["channels"])
-    print(render(name, news), file=sys.stderr)
+        with _sigterm_held():
+            print(render(name, news), file=sys.stderr, flush=True)
+            mark_read(client, news)
     return 2
 
 
@@ -396,6 +417,8 @@ def cmd_watch(args) -> int:
                       file=sys.stderr, flush=True)
                 give_back(name, min(m["id"] for m in news) - 1)
                 time.sleep(10)
+            else:
+                mark_read(client, news)
     return 0
 
 

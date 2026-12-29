@@ -85,6 +85,9 @@ blocks, so allow it or the session asks for approval on every reply.
 
 - Each message reaches the session once: hooks and waiters share one cursor per agent under a
   file lock. `watch` gives a batch back and retries it when the wake command fails.
+- Delivered messages are marked read on the board, so the web UI shows what the agent has seen.
+  The first attach on a machine starts from the agent's oldest unread message, so moving an agent
+  to another machine loses nothing. With `--channels`, only addressed messages count here.
 - `--channels joined` also wakes the agent for every message in its channels, which suits a
   channel's dedicated helper but not a busy team.
 - Attaching a name moves it. The board issues a new token, so waiters on another machine stop
