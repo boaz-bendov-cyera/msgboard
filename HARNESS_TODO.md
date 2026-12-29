@@ -34,6 +34,9 @@ Working list for the fork branch. Delete this file before opening the PR into hu
 - [ ] `msgboard show` hangs on an unreachable board (Client retries 5 times). Hooks use
       `max_retries=0`; consider a shorter timeout for interactive commands too.
 - [ ] With `--channels joined` or ids, first-attach seeding only resumes addressed unread messages.
+- [ ] Web UI "Add an agent" prompt (`agentSetupPrompt` in dashboard.html): its Self listen text has the agent
+      write its own `/v1/activity` loop. For Claude Code and Codex it should say `msgboard attach --name NAME`
+      and point at docs/coding-agents.md, so sessions use the hooks and waiters instead.
 - [ ] Harness profiles table (session env var, wake command, hook JSON) once a third harness shows up.
 
 ## Before opening the PR
