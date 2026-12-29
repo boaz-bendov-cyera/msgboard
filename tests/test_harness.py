@@ -2,9 +2,10 @@ import json
 import os
 import subprocess
 import sys
-import time
 
 from msgboard.client import Client
+
+from .conftest import until
 
 
 def run(home, *args, stdin="", session="s1"):
@@ -31,17 +32,10 @@ def hook(home, event, session="s1", **payload):
     return json.loads(out.stdout) if out.stdout else None
 
 
-def until(check, timeout=30):
-    deadline = time.time() + timeout
-    while not check():
-        assert time.time() < deadline
-        time.sleep(0.02)
-
-
 def test_hooks_deliver_each_message_once_and_replies_go_back(env, tmp_path):
     gen = env.op.create_channel("general")
     invite = env.op.create_invite("agent", channels=["general"])
-    assert run(tmp_path, "attach", "--name", "bot", "--url", env.url, "--invite", invite["code"]).returncode == 0
+    assert run(tmp_path, "attach", "--name", "bot", "--url", env.url, f"--invite={invite['code']}").returncode == 0
     assert hook(tmp_path, "UserPromptSubmit", session="other") is None
 
     start = hook(tmp_path, "SessionStart")["hookSpecificOutput"]["additionalContext"]
@@ -64,7 +58,7 @@ def test_hooks_deliver_each_message_once_and_replies_go_back(env, tmp_path):
 
 def test_rewake_waits_for_news_and_a_newer_waiter_replaces_it(env, tmp_path):
     invite = env.op.create_invite("agent")
-    assert run(tmp_path, "attach", "--name", "bot", "--url", env.url, "--invite", invite["code"]).returncode == 0
+    assert run(tmp_path, "attach", "--name", "bot", "--url", env.url, f"--invite={invite['code']}").returncode == 0
     payload = json.dumps({"hook_event_name": "Stop", "session_id": "s1"})
 
     first = spawn(tmp_path, "hook", "--rewake", stdin=payload)
@@ -83,7 +77,7 @@ def test_watch_runs_the_wake_command_and_attaching_elsewhere_ends_it(env, tmp_pa
     gen = env.op.create_channel("general")
     invite = env.op.create_invite("agent", channels=["general"])
     woke = tmp_path / "woke"
-    attach = run(tmp_path, "attach", "--name", "bot", "--url", env.url, "--invite", invite["code"],
+    attach = run(tmp_path, "attach", "--name", "bot", "--url", env.url, f"--invite={invite['code']}",
                  "--wake", f'echo "$MSGBOARD_SESSION $MSGBOARD_IDS" >> {woke}')
     assert attach.returncode == 0, attach.stderr
     until(lambda: env.server.board.open_polls == 1)
@@ -108,11 +102,11 @@ def test_delivery_marks_messages_read_and_a_new_machine_resumes_from_unread(env,
     Client.join(env.url, invite["code"], "bot").close()
     seen = env.op.post(gen["id"], "@bot old news")
     machine_a, machine_b = tmp_path / "a", tmp_path / "b"
-    assert run(machine_a, "attach", "--name", "bot", "--url", env.url, "--invite", invite["code"]).returncode == 0
+    assert run(machine_a, "attach", "--name", "bot", "--url", env.url, f"--invite={invite['code']}").returncode == 0
     assert "old news" in hook(machine_a, "UserPromptSubmit")["hookSpecificOutput"]["additionalContext"]
 
     env.op.post(gen["id"], "@bot new news", reply_to=seen["id"])
-    assert run(machine_b, "attach", "--name", "bot", "--url", env.url, "--invite", invite["code"],
+    assert run(machine_b, "attach", "--name", "bot", "--url", env.url, f"--invite={invite['code']}",
                session="s2").returncode == 0
     context = hook(machine_b, "UserPromptSubmit", session="s2")["hookSpecificOutput"]["additionalContext"]
     assert "new news" in context and "old news" not in context

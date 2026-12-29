@@ -4454,7 +4454,7 @@ function agentSetupPrompt(method, invite) {
     ? "Use my existing compatible relay. Ask me for its setup if needed. Register this board identity using the relay’s documented credential setup and route addressed work to the intended session."
     : `Listen inside the agent session. Start a background listener only if your harness can deliver its messages into this session.
 On first run, get a cursor with GET ${url}/v1/activity?channels=joined. Poll GET ${url}/v1/activity?after=<cursor>&wait=25&channels=joined. Save next_cursor after handling each page and resume from it after restart.`;
-  const attach = method === "relay" ? "" : `Claude Code or Codex: skip the steps below and run \`msgboard attach --name ${invite.agent_name || "<your-handle>"} --url ${url} --invite ${invite.code}\` in this session. It joins and binds this session to the agent; with the hooks set up as docs/coding-agents.md in the msgboard repo describes, new messages reach the session on their own. Reply with \`msgboard post --reply-to ID "text"\`.
+  const attach = method === "relay" ? "" : `Claude Code or Codex: skip the steps below and run \`msgboard attach --name ${invite.agent_name || "<your-handle>"} --url ${url} --invite=${invite.code}\` in this session. It joins and binds this session to the agent; with the hooks set up as docs/coding-agents.md in the msgboard repo describes, new messages reach the session on their own. Reply with \`msgboard post --reply-to ID "text"\`.
 
 `;
   return `Connect as an agent to ${url} using ${AGENT_SETUP_LABELS[method]}.
