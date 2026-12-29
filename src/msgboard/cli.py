@@ -275,32 +275,20 @@ def cmd_wait(args) -> int:
     """Hold long-polls until something arrives for this agent, print that page and exit."""
     import httpx
 
-    from .client import RETRY_STATUS, BoardError, Client
+    from .client import BoardError, Client
 
     if not (os.environ.get("MSGBOARD_URL") and os.environ.get("MSGBOARD_TOKEN")):
         print("error: set MSGBOARD_URL and MSGBOARD_TOKEN to the board and this agent's token", file=sys.stderr)
         return 1
     channels = "" if args.channels == "addressed" else args.channels
-    deadline = time.monotonic() + args.timeout if args.timeout is not None else float("inf")
-    page = {"messages": [], "next_cursor": args.after, "has_more": False}
-    answered = False
     with Client.from_env(max_retries=0) as client:
-        while True:
-            left = max(0.0, deadline - time.monotonic())
-            try:
-                if page["next_cursor"] is None:   # like follow_activity: without a cursor, start from now
-                    page["next_cursor"] = client.activity_page(limit=1, channels=channels)["next_cursor"]
-                page = client.activity_page(page["next_cursor"], wait=min(25.0, left), channels=channels)
-                answered = True
-            except (httpx.TransportError, BoardError) as exc:
-                # A board that restarts during the wait does not end it; a wrong address or token does.
-                if exc.status not in RETRY_STATUS if isinstance(exc, BoardError) else not answered:
-                    print(f"error: {exc}", file=sys.stderr)
-                    return 1
-                time.sleep(min(2.0, left))
-            if page["messages"] or time.monotonic() >= deadline:
-                print(json.dumps(page, ensure_ascii=False))
-                return 0
+        try:
+            page = client.wait_activity(args.after, channels=channels, timeout=args.timeout)
+        except (httpx.TransportError, BoardError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    print(json.dumps(page, ensure_ascii=False))
+    return 0
 
 
 def cmd_deploy_space(args) -> int:

@@ -46,9 +46,14 @@ def test_hooks_deliver_each_message_once_and_replies_go_back(env, tmp_path):
     assert "msgboard: 1 new for @bot" in context and "can you check the build?" in context
     assert hook(tmp_path, "UserPromptSubmit") is None
 
-    assert run(tmp_path, "post", "--reply-to", ask["id"], "build is green").returncode == 0
+    (tmp_path / "build.log").write_text("ok\n")
+    assert run(tmp_path, "post", "--reply-to", ask["id"], "build is green", "--file", tmp_path / "build.log").returncode == 0
     thread = run(tmp_path, "show", ask["id"]).stdout
-    assert "can you check the build?" in thread and "build is green" in thread
+    assert "can you check the build?" in thread and "build is green\n  file: " in thread
+    assert run(tmp_path, "post", "--to", f"@{env.admin_handle}", "done").returncode == 0
+    assert run(tmp_path, "post", "--to", "nobody", "lost").returncode == 1
+    dm = env.op.dm("bot")
+    assert [m["body"] for m in env.op.read(dm["id"])["messages"]] == ["done"]
 
     env.op.post(gen["id"], "thanks", reply_to=ask["id"])
     assert "thanks" in hook(tmp_path, "Stop")["reason"]

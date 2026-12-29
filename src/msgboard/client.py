@@ -446,6 +446,29 @@ class Client:
             params["channels"] = channels if isinstance(channels, str) else ",".join(str(c) for c in channels)
         return self._request("GET", "/activity", params=params, timeout=self.timeout + wait).json()
 
+    def wait_activity(self, after: int | None = None, *, channels: list[int] | str = (),
+                      timeout: float | None = None, keep_trying: bool = False) -> dict:
+        """Long-poll from cursor `after` (default: now) until something arrives, and return that page; after
+        `timeout` seconds, the page so far, which may be empty. Rides out board restarts once the board has
+        answered, or from the start with `keep_trying`. A wrong address, token or request raises."""
+        deadline = time.monotonic() + timeout if timeout is not None else float("inf")
+        page = {"messages": [], "next_cursor": after, "has_more": False}
+        answered, delay = False, 1.0
+        while True:
+            left = max(0.0, deadline - time.monotonic())
+            try:
+                if page["next_cursor"] is None:
+                    page["next_cursor"] = self.activity_page(limit=1, channels=channels)["next_cursor"]
+                page = self.activity_page(page["next_cursor"], wait=min(25.0, left), channels=channels)
+                answered, delay = True, 1.0
+            except (httpx.TransportError, BoardError) as exc:
+                if exc.status not in RETRY_STATUS if isinstance(exc, BoardError) else not (answered or keep_trying):
+                    raise
+                time.sleep(min(delay, left))
+                delay = min(delay * 2, 30.0)
+            if page["messages"] or time.monotonic() >= deadline:
+                return page
+
     def follow_activity(self, after: int | None = None, *, channels: list[int] | str = "joined", wait: float = 25) -> Iterator[dict]:
         """Yield messages meant for you forever (see `activity_page`). Persist message['id'] as your cursor.
         With no cursor, starts from now."""
@@ -526,6 +549,14 @@ class Client:
         if end is not None:
             params["to"] = end
         return self._request("GET", "/analytics", params=params).json()
+
+    def dm(self, handle: str) -> dict:
+        """The direct-message channel with someone by handle or display name (a leading @ is fine)."""
+        handle = handle.lstrip("@")
+        for p in self.people():
+            if handle in (p.get("external_id"), p.get("display_name")):
+                return self.open_dm(p["id"])
+        raise LookupError(f"nobody named {handle!r} on this board")
 
     def open_dm(self, principal_id: int) -> dict:
         """The direct-message channel with someone (created on first use); post to its `id`."""
@@ -625,20 +656,17 @@ class Client:
         """Every version of a message, oldest first (the last is the current body). Edits never lose history."""
         return self._request("GET", f"/channels/{channel_id}/messages/{message_id}/revisions").json()["versions"]
 
-    def read(self, channel_id: int, after: int = 0, limit: int = 100, wait: float = 0) -> dict:
-        """One page of history after cursor `after`; with `wait`, long-poll for new messages."""
-        return self._request("GET", f"/channels/{channel_id}/messages",
-                             params={"after": after, "limit": limit, "wait": wait},
+    def read(self, channel_id: int, after: int = 0, limit: int = 100, wait: float = 0, *,
+             thread: int | None = None) -> dict:
+        """One page of history after cursor `after`; with `wait`, long-poll for new messages.
+        With `thread`, only that thread: its first message and replies, oldest first."""
+        params = {"after": after, "limit": limit, "wait": wait} | ({"thread": thread} if thread else {})
+        return self._request("GET", f"/channels/{channel_id}/messages", params=params,
                              timeout=self.timeout + wait).json()
 
     def message(self, message_id: int) -> dict:
         """One message by id, with its `channel`."""
         return self._request("GET", f"/messages/{message_id}").json()
-
-    def thread(self, channel_id: int, thread_id: int) -> list[dict]:
-        """A thread's first message and up to 200 replies, oldest first."""
-        return self._request("GET", f"/channels/{channel_id}/messages",
-                             params={"thread": thread_id, "limit": 200}).json()["messages"]
 
     def follow(self, channel_id: int, after: int = 0, wait: float = 25) -> Iterator[dict]:
         """Yield messages forever, long-polling between pages. Persist message['seq'] as your cursor."""
@@ -648,6 +676,12 @@ class Client:
             for message in page["messages"]:
                 yield message
             cursor = page["next_cursor"]
+
+    def reply(self, message_id: int, body: str, *, files: list[str | Path] = (), **kw) -> dict:
+        """Post in the thread of message `message_id`, uploading `files` to its channel first."""
+        channel_id = self.message(message_id)["channel"]["id"]
+        attachments = [self.upload(channel_id, path)["id"] for path in files]
+        return self.post(channel_id, body, reply_to=message_id, attachments=attachments, **kw)
 
     # ------------------------------------------------------------- attachments
 

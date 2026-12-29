@@ -130,23 +130,11 @@ def give_back(name: str, before: int) -> None:
 
 def wait_for_news(name: str, client, channels: str) -> list[dict]:
     """Long-poll until something new arrives, riding out restarts and network errors."""
-    import httpx
-    from .client import RETRY_STATUS, BoardError
-    delay = 1.0
     while True:
-        try:
-            page = client.activity_page(_cursor(name), wait=25, channels=channels)
-            delay = 1.0
-        except (httpx.TransportError, BoardError) as exc:
-            if isinstance(exc, BoardError) and exc.status not in RETRY_STATUS:
-                raise
-            time.sleep(delay)
-            delay = min(delay * 2, 30.0)
-            continue
-        if page["messages"]:
-            with _sigterm_held():
-                if news := take(name, page):
-                    return news
+        page = client.wait_activity(_cursor(name), channels=channels, keep_trying=True)
+        with _sigterm_held():
+            if news := take(name, page):
+                return news
 
 
 @contextmanager
@@ -310,21 +298,19 @@ def cmd_post(args) -> int:
     body = sys.stdin.read() if args.body == "-" else args.body
     with client_for(load(name)) as client:
         if args.reply_to:
-            channel_id = client.message(args.reply_to)["channel"]["id"]
-        elif args.to:
-            handle = args.to.lstrip("@")
-            match = [p for p in client.people() if handle in (p.get("external_id"), p.get("display_name"))]
-            if not match:
-                print(f"error: nobody named {args.to!r} on this board", file=sys.stderr)
-                return 1
-            channel_id = client.open_dm(match[0]["id"])["id"]
-        elif args.channel:
-            channel_id = client.channel_id(args.channel.lstrip("#"))
+            message = client.reply(args.reply_to, body, files=args.file)
         else:
-            print("error: say where: --channel NAME, --to NAME or --reply-to ID", file=sys.stderr)
-            return 1
-        attachments = [client.upload(channel_id, path)["id"] for path in args.file]
-        message = client.post(channel_id, body, reply_to=args.reply_to, attachments=attachments)
+            try:
+                channel_id = (client.dm(args.to)["id"] if args.to else
+                              client.channel_id(args.channel.lstrip("#")) if args.channel else None)
+            except LookupError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            if channel_id is None:
+                print("error: say where: --channel NAME, --to NAME or --reply-to ID", file=sys.stderr)
+                return 1
+            attachments = [client.upload(channel_id, path)["id"] for path in args.file]
+            message = client.post(channel_id, body, attachments=attachments)
     print(f"posted #{message['id']}")
     return 0
 
@@ -332,9 +318,10 @@ def cmd_post(args) -> int:
 def cmd_show(args) -> int:
     with client_for(load(resolve(args.name))) as client:
         first = client.message(args.id)
-        for m in client.thread(first["channel"]["id"], first.get("thread_id") or first["id"]):
+        thread = client.read(first["channel"]["id"], thread=first.get("thread_id") or first["id"], limit=200)
+        for m in thread["messages"]:
             stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["created_at"]))
-            files = "".join(f"\n  file: {a.get('filename') or a.get('id')}" for a in m.get("attachments") or [])
+            files = "".join(f"\n  file: {a}" for a in m.get("attachments") or [])
             print(f"#{m['id']} {_sender(m)} {stamp}{' <-' if m['id'] == args.id else ''}\n{m['body']}{files}\n")
     return 0
 
