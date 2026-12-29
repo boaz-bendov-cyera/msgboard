@@ -235,6 +235,8 @@ def test_deploy_space_cli_keeps_the_operator_token_in_a_private_file(hf_token, s
     delete_after += [("space", space), ("bucket", f"{space}-bucket")]
     monkeypatch.setenv("HF_TOKEN", hf_token)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("MSGBOARD_HOME", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     assert main(["deploy-space", space, "--private"]) == 0
     path = tmp_path / ".config/msgboard/spaces" / space / "operator.token"
     assert stat.S_IMODE(path.stat().st_mode) == 0o600

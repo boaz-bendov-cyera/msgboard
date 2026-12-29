@@ -17,6 +17,9 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from .config import config_home as home
+from .config import write_secret_file
+
 SESSION_ENV = {"claude": "CLAUDE_CODE_SESSION_ID", "codex": "CODEX_THREAD_ID"}
 WAKE = {"codex": 'codex queue --thread "$MSGBOARD_SESSION" --resume --message "$MSGBOARD_MESSAGE"'}
 BODY_LIMIT = 2000
@@ -27,22 +30,12 @@ class Unattached(Exception):
     pass
 
 
-def home() -> Path:
-    if os.environ.get("MSGBOARD_HOME"):
-        return Path(os.environ["MSGBOARD_HOME"])
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "msgboard"
-
-
 def _file(name: str, kind: str) -> Path:
     return home() / "agents" / f"{name}.{kind}"
 
 
 def _write_private(path: Path, data: dict) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, path)
+    write_secret_file(path, json.dumps(data), replace=True)
 
 
 def load(name: str) -> dict:

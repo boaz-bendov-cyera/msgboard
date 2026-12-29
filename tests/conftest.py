@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import socket
+import time
 from argparse import Namespace
 from pathlib import Path
 
@@ -16,6 +17,13 @@ from msgboard.local import ThreadedServer
 def init_board(data_dir: Path) -> str:
     assert cmd_init(Namespace(data_dir=str(data_dir))) == 0
     return (data_dir / OPERATOR_TOKEN_FILE).read_text().strip()
+
+
+def until(check, timeout=30):
+    deadline = time.time() + timeout
+    while not check():
+        assert time.time() < deadline
+        time.sleep(0.02)
 
 
 def free_port() -> int:

@@ -12,6 +12,8 @@ import pytest
 from msgboard.client import BoardError, Client
 from msgboard.local import ThreadedServer
 
+from .conftest import until
+
 
 def test_activity_cursor_resumes_and_follows_channels(env):
     gen = env.op.create_channel("general")
@@ -67,10 +69,8 @@ def test_wait_command_ends_at_the_first_news_and_resumes_from_its_cursor(env):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def held(command):
-        deadline = time.time() + 30
-        while env.server.board.open_polls != 1:
-            assert command.poll() is None and time.time() < deadline
-            time.sleep(0.02)
+        until(lambda: env.server.board.open_polls == 1 or command.poll() is not None)
+        assert command.poll() is None, command.stderr.read()
 
     command = wait("--after", start)
     held(command)

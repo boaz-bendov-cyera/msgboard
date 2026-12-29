@@ -62,10 +62,10 @@ class Client:
         return cls(os.environ["MSGBOARD_URL"], os.environ["MSGBOARD_TOKEN"], **cls.space_gate(kwargs))
 
     @staticmethod
-    def space_gate(kwargs: dict) -> dict:
-        """Add the headers that pass a private HF Space's gate when MSGBOARD_HF_TOKEN is set."""
-        if os.environ.get("MSGBOARD_HF_TOKEN"):
-            kwargs.setdefault("headers", {"Authorization": f"Bearer {os.environ['MSGBOARD_HF_TOKEN']}"})
+    def space_gate(kwargs: dict, hf_token: str | None = None) -> dict:
+        """Add the headers that pass a private HF Space's gate, with MSGBOARD_HF_TOKEN or else `hf_token`."""
+        if hf_token := os.environ.get("MSGBOARD_HF_TOKEN") or hf_token:
+            kwargs.setdefault("headers", {"Authorization": f"Bearer {hf_token}"})
             kwargs.setdefault("token_header", "X-Msgboard-Token")
         return kwargs
 

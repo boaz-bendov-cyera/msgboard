@@ -1,6 +1,8 @@
 """Fixed limits. Kept in one place so they are easy to find and tune."""
 
+import os
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -42,3 +44,23 @@ LIMITS = Limits()
 DEFAULT_PORT = 8765
 DB_NAME = "board.db"
 OPERATOR_TOKEN_FILE = "operator.token"
+
+
+def config_home() -> Path:
+    """Where agent bindings and Space operator tokens live: $MSGBOARD_HOME, else $XDG_CONFIG_HOME/msgboard."""
+    if os.environ.get("MSGBOARD_HOME"):
+        return Path(os.environ["MSGBOARD_HOME"])
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "msgboard"
+
+
+def write_secret_file(path: Path, text: str, *, replace: bool = False) -> None:
+    """Write a 0600 file and fsync it. It must not exist yet, unless `replace` swaps it in atomically."""
+    target = path.with_suffix(path.suffix + ".tmp") if replace else path
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if replace else os.O_EXCL), 0o600)
+    try:
+        os.write(fd, text.encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    if replace:
+        os.replace(target, path)
