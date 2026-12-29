@@ -296,7 +296,7 @@ def cmd_attached(args) -> int:
 def cmd_post(args) -> int:
     name = resolve(args.name)
     body = sys.stdin.read() if args.body == "-" else args.body
-    with client_for(load(name)) as client:
+    with client_for(load(name), max_retries=2) as client:
         if args.reply_to:
             message = client.reply(args.reply_to, body, files=args.file)
         else:
@@ -316,7 +316,7 @@ def cmd_post(args) -> int:
 
 
 def cmd_show(args) -> int:
-    with client_for(load(resolve(args.name))) as client:
+    with client_for(load(resolve(args.name)), max_retries=2) as client:
         first = client.message(args.id)
         thread = client.read(first["channel"]["id"], thread=first.get("thread_id") or first["id"], limit=200)
         for m in thread["messages"]:
@@ -337,8 +337,8 @@ def cmd_hook(args) -> int:
         return 0
     try:
         binding = load(name)
-        if args.rewake:
-            return _rewake(name, binding)
+        if args.rewake:   # `claude -p` would wait for its waiter until the hook times out
+            return 0 if os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli" else _rewake(name, binding)
         return _inject(name, binding, payload)
     except (*_board_errors(), OSError) as exc:
         print(f"msgboard hook: {exc}", file=sys.stderr)

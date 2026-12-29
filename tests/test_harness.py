@@ -22,7 +22,7 @@ def spawn(home, *args, stdin="", session="s1"):
 
 
 def _env(home, session):
-    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")}
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID")}
     return env | {"MSGBOARD_HOME": str(home), "CLAUDE_CODE_SESSION_ID": session}
 
 
@@ -65,6 +65,9 @@ def test_rewake_waits_for_news_and_a_newer_waiter_replaces_it(env, tmp_path):
     invite = env.op.create_invite("agent")
     assert run(tmp_path, "attach", "--name", "bot", "--url", env.url, f"--invite={invite['code']}").returncode == 0
     payload = json.dumps({"hook_event_name": "Stop", "session_id": "s1"})
+    headless = subprocess.run([sys.executable, "-m", "msgboard", "hook", "--rewake"], input=payload, text=True,
+                              timeout=30, env=_env(tmp_path, "s1") | {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
+    assert headless.returncode == 0, "a claude -p run starts no waiter"
 
     first = spawn(tmp_path, "hook", "--rewake", stdin=payload)
     until(lambda: env.server.board.open_polls == 1)

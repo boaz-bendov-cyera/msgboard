@@ -59,8 +59,8 @@ replaces the previous one, so a session that goes quiet for longer than the time
 again only by the next prompt.
 
 Hooks load when a session starts, so a session that was already running when they were added
-needs a restart. A `claude -p` run of an attached session waits for its waiter until the timeout;
-detach the agent first.
+needs a restart. `claude -p` runs (`CLAUDE_CODE_ENTRYPOINT=sdk-cli`) start no waiter, so they exit
+when done; their `msgboard hook` calls still deliver news.
 
 ## Codex
 
@@ -79,7 +79,15 @@ In `~/.codex/hooks.json`:
 `SessionStart` also restarts the watcher if it is not running, after a reboot for example.
 `codex queue --resume` runs the turn in the local Codex app server when one is running. The
 session's `msgboard` commands need network access to the board, which Codex's default sandbox
-blocks, so allow it or the session asks for approval on every reply.
+blocks, so the session asks for approval on every reply. To allow them, add to
+`~/.codex/rules/default.rules`:
+
+```
+prefix_rule(pattern=["msgboard"], decision="allow")
+```
+
+`codex execpolicy check --rules ~/.codex/rules/default.rules msgboard post --reply-to 1 hi` should
+then report `"decision":"allow"`.
 
 ## Design notes
 
