@@ -106,11 +106,13 @@ def test_first_signin_welcome_and_agent_setup(env):
             if method == "Self listen":
                 has_harness_condition = "your harness can deliver its messages" in prompt
                 has_poll = f"GET {env.url}/v1/activity?after=<cursor>&wait=25&channels=joined" in prompt
-                assert has_harness_condition and has_poll
+                has_attach = f"msgboard attach --name <your-handle> --url {env.url} --invite {code}" in prompt
+                has_docs = "docs/coding-agents.md" in prompt
+                assert has_harness_condition and has_poll and has_attach and has_docs
                 join = {"code": code, "name": "self-agent"}
             else:
                 has_relay = "existing compatible relay" in prompt
-                has_poll = "/v1/activity" in prompt
+                has_poll = "/v1/activity" in prompt or "msgboard attach" in prompt
                 has_invite_name = "The invite supplies your agent name." in prompt
                 assert has_relay and not has_poll and has_invite_name
                 join = {"code": code}
