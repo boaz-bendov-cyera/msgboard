@@ -1,4 +1,5 @@
-"""msgboard {init,serve,wait,restore,backup,rotate-operator-token,demo,deploy-space}"""
+"""msgboard {init,serve,wait,restore,backup,rotate-operator-token,demo,deploy-space,
+          attach,detach,attached,post,show,hook,watch}"""
 
 import argparse
 import ipaddress
@@ -9,8 +10,6 @@ import sys
 import time
 from pathlib import Path
 
-from . import db as dbmod
-from . import store
 from .config import DB_NAME, DEFAULT_PORT, OPERATOR_TOKEN_FILE
 
 NETWORK_FS = {"nfs", "nfs4", "cifs", "smb3", "fuse", "fuseblk", "9p", "sshfs"}
@@ -50,6 +49,8 @@ def _write_secret_file(path: Path, secret: str) -> None:
 
 
 def cmd_init(args) -> int:
+    from . import db as dbmod
+    from . import store
     data_dir = Path(args.data_dir).expanduser()
     data_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(data_dir, 0o700)
@@ -115,6 +116,8 @@ def cmd_init(args) -> int:
 
 
 def cmd_rotate_operator(args) -> int:
+    from . import db as dbmod
+    from . import store
     data_dir = Path(args.data_dir).expanduser()
     db_path = data_dir / DB_NAME
     token_path = data_dir / OPERATOR_TOKEN_FILE
@@ -151,6 +154,7 @@ def cmd_rotate_operator(args) -> int:
 
 
 def cmd_backup(args) -> int:
+    from . import db as dbmod
     db_path = Path(args.data_dir).expanduser() / DB_NAME
     if not db_path.exists():
         print(f"error: no board at {db_path}", file=sys.stderr)
@@ -174,6 +178,7 @@ def _is_loopback(host: str) -> bool:
 
 
 def cmd_serve(args) -> int:
+    from . import db as dbmod
     from .server import AlreadyRunning, Board, NotInitialized
 
     from .replicate import ReplicaDiverged
@@ -421,6 +426,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--wait", type=float, nargs="?", const=600.0, default=None, metavar="SECONDS",
                    help="wait for the board to answer (default 600 s)")
     p.set_defaults(func=cmd_deploy_space, private=None)
+
+    from .harness import add_commands
+    add_commands(sub)
 
     args = parser.parse_args(argv)
     return args.func(args)

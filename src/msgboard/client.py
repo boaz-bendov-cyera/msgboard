@@ -59,10 +59,15 @@ class Client:
     def from_env(cls, **kwargs) -> "Client":
         """Build a client from MSGBOARD_URL and MSGBOARD_TOKEN (what a launcher injects).
         For a private HF Space also set MSGBOARD_HF_TOKEN."""
+        return cls(os.environ["MSGBOARD_URL"], os.environ["MSGBOARD_TOKEN"], **cls.space_gate(kwargs))
+
+    @staticmethod
+    def space_gate(kwargs: dict) -> dict:
+        """Add the headers that pass a private HF Space's gate when MSGBOARD_HF_TOKEN is set."""
         if os.environ.get("MSGBOARD_HF_TOKEN"):
             kwargs.setdefault("headers", {"Authorization": f"Bearer {os.environ['MSGBOARD_HF_TOKEN']}"})
             kwargs.setdefault("token_header", "X-Msgboard-Token")
-        return cls(os.environ["MSGBOARD_URL"], os.environ["MSGBOARD_TOKEN"], **kwargs)
+        return kwargs
 
     def close(self) -> None:
         self._http.close()
@@ -75,8 +80,8 @@ class Client:
         Every other answer means "not yet": connection errors, a Space that is building or waking
         from sleep, the Space app's 503 or "starting" while it restores, and a 401 from a container
         that still has the previous MSGBOARD_OPERATOR_TOKEN (a reused Space switches over a while
-        after deploy() returns). For a private Space, build the client as `from_env` does with
-        MSGBOARD_HF_TOKEN, so requests get past the Space's gate.
+        after deploy() returns). For a private Space, pass `Client.space_gate({})` with
+        MSGBOARD_HF_TOKEN set, so requests get past the Space's gate.
 
         Returning means the board answered once, not that it won't restart: after deploy() a restart or
         rebuild can follow. With an unchanged token the old container passes both checks before its
@@ -625,6 +630,15 @@ class Client:
         return self._request("GET", f"/channels/{channel_id}/messages",
                              params={"after": after, "limit": limit, "wait": wait},
                              timeout=self.timeout + wait).json()
+
+    def message(self, message_id: int) -> dict:
+        """One message by id, with its `channel`."""
+        return self._request("GET", f"/messages/{message_id}").json()
+
+    def thread(self, channel_id: int, thread_id: int) -> list[dict]:
+        """A thread's first message and up to 200 replies, oldest first."""
+        return self._request("GET", f"/channels/{channel_id}/messages",
+                             params={"thread": thread_id, "limit": 200}).json()["messages"]
 
     def follow(self, channel_id: int, after: int = 0, wait: float = 25) -> Iterator[dict]:
         """Yield messages forever, long-polling between pages. Persist message['seq'] as your cursor."""
