@@ -52,5 +52,7 @@ Working list for the fork branch. Delete this file before opening the PR into hu
 
 - [ ] Rebase on upstream main after #152 (`msgboard wait`) merges, or base the PR on it.
 - [ ] Re-check the three Space deploy cassettes (hand-edited to list `msgboard/harness.py`).
+- [ ] Sterilization pass: remove anything that points at Cyera, at our own projects or at our local
+      setup (paths, hostnames, session names, tool names) from code, docs, tests and cassettes.
 - [ ] Full test suite, `/simplify` and `/code-review` on the final diff.
 - [ ] Delete this file.
